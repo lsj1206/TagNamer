@@ -33,7 +33,7 @@ public sealed class RenameTests : IDisposable
 
         Assert.False(File.Exists(source));
         Assert.Equal(Content, File.ReadAllBytes(target));
-        Assert.Equal(target, item.Path);
+        Assert.Equal(source, item.Path); // Temporary CI failure probe
         Assert.Equal(source, item.PreviousPath);
     }
 
