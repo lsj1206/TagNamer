@@ -11,7 +11,7 @@
 ## 묶음 반영
 
 1. develop 병합을 잠시 멈추고 main과의 차이, 작업 PR과 종료 대상 이슈를 정리한다. 빈 묶음은 반영하지 않는다.
-2. 최신 저장소에서 인증된 GitHub CLI와 Python 3로 `python tools/release.py prepare --dry-run`을 확인한 뒤 `python tools/release.py prepare`를 실행한다. 기본 patch, 명시한 경우만 prepare 뒤에 minor 또는 major를 붙인다. 이 명령은 원격 release/vX.Y.Z와 버전 전용 develop 대상 PR을 만든다. 이미 버전이 올라갔다면 다시 실행하지 않는다. 생성한 PR을 채팅에 연결한다.
+2. 최신 저장소에서 인증된 GitHub CLI와 Python 3로 `python tools/release.py prepare --dry-run`을 확인한 뒤 `python tools/release.py prepare`를 실행한다. 기본 patch, 명시한 경우만 prepare 뒤에 minor 또는 major를 붙인다. 이 명령은 원격 release/vX.Y.Z와 버전 전용 develop 대상 PR을 만든다. 이미 버전이 올라갔다면 다시 실행하지 않는다. 생성한 PR을 채팅에 연결한다. 준비가 중단되면 같은 증가 유형으로 `--dry-run`을 실행한다. 기존 브랜치와 PR을 확인하고 안내된 단계부터 이어 간다. 후보가 바뀌면 차이를 다시 검토한다.
 3. 버전 PR의 검사와 리뷰를 확인하고 제목을 유지해 squash merge한다. src/TagNamer.csproj의 Version이 앱 표시와 EXE의 기준이다. 검수 후보 SHA를 고정한다. 파일 처리, 규칙 호환, 사용자 조작, 배포물이나 권한이 바뀌면 사람이 통합본을 검수한다. 생략 사유도 기록한다.
 4. 같은 저장소의 develop → main PR 하나를 열고 포함된 작업 PR과 각 `Closes #번호`, 검수 SHA를 적는다. 후보가 바뀌면 검수와 목록 확인을 다시 한다. 일반 작업이 여러 건이거나 핵심 경로를 건드리면 통합 리뷰를 확인한다. 충돌 해결 등 추가 검토가 필요하면 integration-review 라벨을 붙인다.
 5. main-release와 windows-verify 성공 후 merge commit으로 병합한다. Release 워크플로가 두 번째 부모인 검수본과 파일을 대조하고 vX.Y.Z 태그를 만든다. 기존 태그는 이동하지 않는다. 실패 시 원인을 확인하고 동일 실행을 재시도한다. GitHub Release 게시 및 EXE 업로드는 별도 작업이다.
@@ -19,7 +19,7 @@
 
 ## 검증
 
-- Windows와 .NET 10 SDK에서 `dotnet build src/TagNamer.sln -c Release`와 `dotnet test tests/TagNamer.Tests -c Release`를 실행한다. 운영 절차는 `python -B tools/test_policy.py`로 검증한다.
+- Windows와 .NET 10 SDK에서 `dotnet build src/TagNamer.sln -c Release`와 `dotnet test tests/TagNamer.Tests -c Release`를 실행한다. 리뷰 정책과 버전 복구 절차는 `python -B tests/ci/run_policy.py`로 함께 검증한다.
 - 파일 작업은 임시 복사본으로 검증한다. 공개 자료에서 개인 경로와 파일명을 제거하고 실제 확인한 항목과 미확인을 구분한다.
 
 ## Codex 리뷰 판정
