@@ -1,0 +1,35 @@
+name: "기능 개선"
+description: "기존 기능과 호환되는 동작 변경을 제안합니다."
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: 공개 이슈입니다. 개인 경로와 실제 파일명은 예시로 바꿔 주세요.
+  - type: textarea
+    id: context
+    attributes:
+      label: "계획 ID · 작업 브랜치 · 선행 이슈"
+      placeholder: "해당하는 항목만 적어 주세요. 외부 제보자는 생략할 수 있습니다."
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "현재 동작과 제안 동작"
+      placeholder: "입출력 예시, 기존 규칙·프리셋 호환 조건, 회귀 사례"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: "변경 범위와 제외할 사항"
+      placeholder: "어떤 동작을 유지해야 하나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "완료 조건"
+      placeholder: "어떤 결과를 확인하면 완료인가요?"
+    validations:
+      required: true
