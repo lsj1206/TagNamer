@@ -1,0 +1,35 @@
+name: "개발 환경·자동화"
+description: "빌드, 테스트, GitHub 운영 절차를 개선합니다."
+labels: ["infrastructure"]
+body:
+  - type: markdown
+    attributes:
+      value: 공개 이슈입니다. 개인 경로와 실제 파일명은 예시로 바꿔 주세요.
+  - type: textarea
+    id: context
+    attributes:
+      label: "계획 ID · 작업 브랜치 · 선행 이슈"
+      placeholder: "계획 ID와 작업 브랜치를 적고 선행 이슈가 없으면 없음으로 표시하세요."
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "현재 설정과 목표"
+      placeholder: "필요한 권한, 변경할 설정, 실패 시 복구 절차"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: "변경 범위와 제외할 사항"
+      placeholder: "어떤 동작을 유지해야 하나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "완료 조건"
+      placeholder: "어떤 결과를 확인하면 완료인가요?"
+    validations:
+      required: true

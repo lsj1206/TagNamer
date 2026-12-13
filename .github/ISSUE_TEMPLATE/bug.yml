@@ -1,0 +1,35 @@
+name: "버그 신고"
+description: "재현되는 오작동이나 파일 처리 문제를 보고합니다."
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: 공개 이슈입니다. 개인 경로와 실제 파일명은 예시로 바꿔 주세요.
+  - type: textarea
+    id: context
+    attributes:
+      label: "계획 ID · 작업 브랜치 · 선행 이슈"
+      placeholder: "해당하는 항목만 적어 주세요. 외부 제보자는 생략할 수 있습니다."
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "재현 절차와 기대·실제 결과"
+      placeholder: "예시 입력과 순서, 예상 이름, 실제 이름, 원본·취소 상태"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: "변경 범위와 제외할 사항"
+      placeholder: "어떤 동작을 유지해야 하나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "완료 조건"
+      placeholder: "어떤 결과를 확인하면 완료인가요?"
+    validations:
+      required: true
