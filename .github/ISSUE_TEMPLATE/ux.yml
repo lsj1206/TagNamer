@@ -1,0 +1,35 @@
+name: "UI·UX 개선"
+description: "처음 사용하는 과정과 반복 작업의 불편을 기록합니다."
+labels: ["UX"]
+body:
+  - type: markdown
+    attributes:
+      value: 공개 이슈입니다. 개인 경로와 실제 파일명은 예시로 바꿔 주세요.
+  - type: textarea
+    id: context
+    attributes:
+      label: "계획 ID · 작업 브랜치 · 선행 이슈"
+      placeholder: "해당하는 항목만 적어 주세요. 외부 제보자는 생략할 수 있습니다."
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "사용자 목표와 작업 흐름"
+      placeholder: "첫 설정과 다음 묶음에서 다시 입력하는 값, 현재와 제안 화면"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: "변경 범위와 제외할 사항"
+      placeholder: "어떤 동작을 유지해야 하나요?"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "완료 조건"
+      placeholder: "어떤 결과를 확인하면 완료인가요?"
+    validations:
+      required: true
