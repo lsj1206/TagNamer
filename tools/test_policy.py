@@ -1,8 +1,12 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import release
-from review import complete, needs_review
+from review import Review, integration_changes, needs_review, poll, review_state
 
 
 class PolicyTests(unittest.TestCase):
@@ -49,21 +53,86 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(needs_review("main", [], 2, False))
         self.assertTrue(needs_review("main", ["src/Services/RenameService.cs"], 1, False))
         self.assertTrue(needs_review("main", [], 1, True))
+        for path in ("src/Views/FileListControl.xaml.cs", "src/Views/RenameWindow.xaml", release.PROJECT):
+            self.assertTrue(needs_review("main", [path], 1, False))
 
-    def test_review_identity_and_head(self):
-        comment = {"id": 1, "updated_at": "2026-12-13T00:00:00Z", "user": {"id": 199175422}, "body":
-                   '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"abc",'
-                   '"status":"completed","has_unresolved_findings":false}} -->'}
-        self.assertTrue(complete([comment], "abc"))
-        newer = dict(comment, id=2, body=comment["body"].replace("false", "true"))
-        self.assertFalse(complete([comment, newer], "abc"))
-        self.assertFalse(complete([newer, comment], "abc"))
-        resolved = dict(comment, updated_at="2026-12-13T00:01:00Z")
-        self.assertTrue(complete([newer, resolved], "abc"))
-        running = dict(comment, id=3, body=comment["body"].replace("completed", "running"))
-        self.assertFalse(complete([comment, running], "abc"))
-        self.assertFalse(complete([comment], "old"))
-        self.assertFalse(complete([dict(comment, user={"id": 1})], "abc"))
+    def test_review_states(self):
+        good = {"id": 1, "updated_at": "2026-12-13T00:00:00Z", "user": {"id": 199175422}, "body":
+                '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"abc",'
+                '"status":"completed","has_unresolved_findings":false}} -->'}
+        body = good["body"]
+        findings = dict(good, id=2, body=body.replace("false", "true"))
+        resolved = dict(good, updated_at="2026-12-13T00:01:00Z")
+        stale = dict(good, id=3, body=body.replace("abc", "old"))
+        running = dict(good, id=3, body=body.replace("completed", "running"))
+        cases = [
+            ([], Review.MISSING),
+            ([dict(good, user={"id": 1})], Review.MISSING),
+            ([good], Review.COMPLETE),
+            ([stale], Review.STALE),
+            ([good, stale], Review.COMPLETE),
+            ([good, findings], Review.FINDINGS),
+            ([findings, good], Review.FINDINGS),
+            ([findings, resolved], Review.COMPLETE),
+            ([good, running], Review.RUNNING),
+            ([good, dict(good, id=2, body="<!-- codex-review-receipt:v1 {} -->")], Review.COMPLETE),
+        ]
+        for bad in ("<!-- codex-pull-request-review-summary -->", body.replace("v1", "v2"),
+                    body.replace("false", "null"), body.replace("false", "0"),
+                    body.replace("completed", "unknown"), body.replace("commit_sha", "other"),
+                    body.replace("false", ""), body + body):
+            broken = dict(good, id=2, body=bad)
+            cases.extend([([good, broken], Review.MALFORMED), ([broken, resolved], Review.COMPLETE)])
+        for comments, expected in cases:
+            with self.subTest(comments=comments):
+                self.assertEqual(review_state(comments, "abc"), expected)
+
+    @patch("review.run")
+    def test_review_api_retry(self, run):
+        run.side_effect = [subprocess.CalledProcessError(1, "gh"), "not JSON", "{}", "[[]]"]
+        for expected in (Review.API_ERROR, Review.API_ERROR, Review.API_ERROR, Review.MISSING):
+            self.assertEqual(poll("url", "abc"), expected)
+
+    def test_integration_history(self):
+        def git(*args):
+            return release.run("git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                               "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false", *args)
+
+        def commit(title):
+            git("add", "-A")
+            git("commit", "-qm", title)
+
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                git("init", "-q")
+                project = Path(release.PROJECT)
+                view = Path("src/Views/RenameWindow.xaml")
+                view.parent.mkdir(parents=True)
+                view.write_bytes(b"<Window/>")
+                original = b"<Project><Version>1.3.0</Version></Project>\n"
+                project.write_bytes(original)
+                commit("base")
+                Path("README.md").write_bytes(b"doc")
+                commit("docs")
+                updated = original.replace(b"1.3.0", b"1.3.1")
+                project.write_bytes(updated)
+                commit("release: v1.3.1 (#10)")
+                self.assertEqual(integration_changes("HEAD~2", "HEAD"), ({"README.md"}, 1))
+                project.write_bytes(updated.replace(b"1.3.1", b"1.3.2") + b" ")
+                commit("release: v1.3.2")
+                self.assertEqual(integration_changes("HEAD^", "HEAD"), ({release.PROJECT}, 1))
+                project.write_bytes(project.read_bytes().replace(b"1.3.2", b"1.3.3"))
+                commit("release: v1.3.4")
+                self.assertEqual(integration_changes("HEAD^", "HEAD"), ({release.PROJECT}, 1))
+                view.rename("sample.xaml")
+                commit("release: v1.3.4")
+                files, tasks = integration_changes("HEAD^", "HEAD")
+                self.assertEqual(tasks, 1)
+                self.assertTrue(needs_review("main", files, tasks, False))
+            finally:
+                os.chdir(previous)
 
 
 if __name__ == "__main__":
