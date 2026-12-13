@@ -9,7 +9,7 @@ namespace TagNamer;
 
 public partial class App : Application
 {
-    public const string Version = "v1.3.0";
+    public static string Version => $"v{typeof(App).Assembly.GetName().Version!.ToString(3)}";
     public new static App Current => (App)Application.Current;
 
     public IServiceProvider Services { get; }
