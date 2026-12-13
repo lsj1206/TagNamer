@@ -4,6 +4,8 @@ VisualStudioVersion = 17.5.2.0
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TagNamer", "TagNamer.csproj", "{E0DEE542-608E-0AEA-1C1D-3A9453919FD0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TagNamer.Tests", "..\tests\TagNamer.Tests\TagNamer.Tests.csproj", "{F8C560F3-F55E-4A87-A3A4-5DB210196C1D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -14,6 +16,10 @@ Global
 		{E0DEE542-608E-0AEA-1C1D-3A9453919FD0}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E0DEE542-608E-0AEA-1C1D-3A9453919FD0}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E0DEE542-608E-0AEA-1C1D-3A9453919FD0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F8C560F3-F55E-4A87-A3A4-5DB210196C1D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F8C560F3-F55E-4A87-A3A4-5DB210196C1D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F8C560F3-F55E-4A87-A3A4-5DB210196C1D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F8C560F3-F55E-4A87-A3A4-5DB210196C1D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
