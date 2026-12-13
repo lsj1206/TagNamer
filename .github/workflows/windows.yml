@@ -3,8 +3,6 @@ name: Windows
 on:
   pull_request:
     branches: [develop, main]
-  push:
-    branches: [develop, main]
 
 permissions:
   contents: read
@@ -20,6 +18,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
+      - name: Test release and review policy
+        run: python -B tools/test_policy.py
       - run: dotnet restore src/TagNamer.sln
       - run: dotnet build src/TagNamer.sln -c Release --no-restore
       - name: Run regression tests

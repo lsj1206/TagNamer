@@ -1,0 +1,129 @@
+"""Prepare a version PR with gh, validate the release tree, and tag a completed merge."""
+import argparse
+import base64
+import json
+import re
+import subprocess
+
+REPO = "lsj1206/TagNamer"
+PROJECT = "src/TagNamer.csproj"
+# Only the rollout from the pre-automation main may retain v1.3.0.
+BOOTSTRAP = "7db131eaaa276ffde2b8b63085b246ce197c1cc7"
+VERSION = re.compile(r"<Version>((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))</Version>")
+
+
+def run(*args, data=None):
+    return subprocess.run(args, input=data, stdout=subprocess.PIPE,
+                          check=True).stdout.decode("utf-8").strip()
+
+
+def api(path, payload=None):
+    args = ["gh", "api", f"repos/{REPO}/{path}"]
+    if payload is None:
+        return json.loads(run(*args))
+    return json.loads(run(*args, "-X", "POST", "--input", "-", data=json.dumps(payload).encode()))
+
+
+def version(text):
+    values = VERSION.findall(text)
+    if len(values) != 1:
+        raise ValueError("Expected exactly one numeric Version in " + PROJECT)
+    return values[0]
+
+
+def bump(current, part):
+    numbers = list(map(int, current.split(".")))
+    index = ("major", "minor", "patch").index(part)
+    numbers[index] += 1
+    numbers[index+1:] = [0] * (2 - index)
+    return ".".join(map(str, numbers))
+
+
+def check_version(base, previous, candidate):
+    if base == BOOTSTRAP and candidate == "1.3.0":
+        return False
+    if candidate not in {bump(previous, part) for part in ("major", "minor", "patch")}:
+        raise ValueError("Prepare one version increment before merging develop into main")
+    return True
+
+
+def prepare(part, dry_run):
+    main = api("git/ref/heads/main")["object"]["sha"]
+    head = api("git/ref/heads/develop")["object"]["sha"]
+    if api(f"commits/{main}")["commit"]["tree"]["sha"] == api(f"commits/{head}")["commit"]["tree"]["sha"]:
+        raise ValueError("No changes to release")
+    def project(sha):
+        blob = api(f"contents/{PROJECT}?ref={sha}")
+        return base64.b64decode(blob["content"]).decode("utf-8"), blob["sha"]
+
+    old = version(project(main)[0])
+    text, blob = project(head)
+    if version(text) != old:
+        raise ValueError("A version change already exists on develop")
+    new = bump(old, part)
+    branch = f"release/v{new}"
+    print(f"develop {head}: {old} -> {new} ({branch})")
+    if dry_run:
+        return
+
+    # Creating a ref fails if this version branch already exists. Never overwrite it.
+    api("git/refs", {"ref": f"refs/heads/{branch}", "sha": head})
+    updated = VERSION.sub(f"<Version>{new}</Version>", text)
+    run("gh", "api", "-X", "PUT", f"repos/{REPO}/contents/{PROJECT}", "--input", "-",
+        data=json.dumps({"branch": branch, "sha": blob, "message": f"release: v{new}",
+                         "content": base64.b64encode(updated.encode()).decode()}).encode())
+    pr = api("pulls", {"head": branch, "base": "develop", "title": f"release: v{new}",
+                       "body": f"Batch {head} · {old} → {new}\nVersion only. Keep task issues open until main."})
+    print(pr["html_url"])
+
+
+def verify(base, head, merged):
+    if run("git", "rev-parse", f"{merged}^{{tree}}") != run("git", "rev-parse", f"{head}^{{tree}}"):
+        raise ValueError("Merge result differs from the reviewed develop tree")
+    old = "1.3.0" if base == BOOTSTRAP else version(run("git", "show", f"{base}:{PROJECT}"))
+    new = version(run("git", "show", f"{head}:{PROJECT}"))
+    return f"v{new}" if check_version(base, old, new) else None
+
+
+def ensure_tag(tag, sha, create):
+    if tag is None:
+        print("Initial setup: preserve existing v1.3.0 tag")
+        return
+    refs = api(f"git/matching-refs/tags/{tag}")
+    ref = next((r for r in refs if r["ref"] == f"refs/tags/{tag}"), None)
+    if ref:
+        if ref["object"]["sha"] != sha:
+            raise ValueError(f"{tag} already exists on a different commit")
+    elif create:
+        api("git/refs", {"ref": f"refs/tags/{tag}", "sha": sha})
+    print(tag, sha)
+
+
+def finish(sha):
+    parents = run("git", "show", "-s", "--format=%P", sha).split()
+    if len(parents) != 2:
+        raise ValueError("Expected a merge commit")
+    base, head = parents
+    tag = verify(base, head, sha)
+    print(f"Identical trees: main {sha}, reviewed develop {head}")
+    ensure_tag(tag, sha, True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    tasks = parser.add_subparsers(dest="task", required=True)
+    prep = tasks.add_parser("prepare")
+    prep.add_argument("part", choices=["patch", "minor", "major"], nargs="?", default="patch")
+    prep.add_argument("--dry-run", action="store_true")
+    check = tasks.add_parser("check")
+    check.add_argument("base")
+    check.add_argument("head")
+    post = tasks.add_parser("finish")
+    post.add_argument("sha")
+    args = parser.parse_args()
+    if args.task == "prepare":
+        prepare(args.part, args.dry_run)
+    elif args.task == "check":
+        ensure_tag(verify(args.base, args.head, "HEAD"), args.head, False)
+    else:
+        finish(args.sha)
