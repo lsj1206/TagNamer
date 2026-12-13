@@ -1,0 +1,219 @@
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import release
+
+
+PROJECT = Path(release.PROJECT)
+ORIGINAL = b"<Project>\r\n<Version>1.3.7</Version>\r\n</Project>\r\n"
+BRANCH = "release/v1.3.8"
+TAG = "refs/tags/v1.3.8"
+run = release.run
+
+
+def git(*args):
+    return run("git", *args)
+
+
+def commit(message):
+    git("add", ".")
+    git("commit", "-qm", message)
+    return git("rev-parse", "HEAD")
+
+
+class ReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        environment = patch.dict(os.environ)
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        for key in list(os.environ):
+            if key.startswith("GIT_"):
+                del os.environ[key]
+        os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.addClassCleanup(os.chdir, Path.cwd())
+        os.chdir(directory.name)
+        git("init", "-q", "-b", "main")
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.invalid"),
+                           ("core.autocrlf", "false"), ("commit.gpgSign", "false"),
+                           ("core.hooksPath", ".no-hooks")):
+            git("config", key, value)
+        PROJECT.parent.mkdir()
+        PROJECT.write_bytes(ORIGINAL)
+        cls.main = commit("base")
+        git("switch", "-qc", "develop")
+        for name in ("one", "two"):
+            Path(name).write_bytes(b"change")
+            cls.head = commit(name)
+        cls.blob = git("rev-parse", f"HEAD:{release.PROJECT}")
+
+    def setUp(self):
+        self.refs = {"refs/heads/main": self.main, "refs/heads/develop": self.head}
+        self.files = {self.main: ORIGINAL, self.head: ORIGINAL}
+        self.writes = []
+        self.pulls = []
+        self.failure = None
+        mock = patch("release.run", self.request)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def request(self, command, *args, data=None):
+        if command == "git":
+            return git(*args)
+        self.assertEqual((command, args[0]), ("gh", "api"))
+        path = next(a for a in args if a.startswith("repos/")).split("/", 3)[3]
+        if data is None:
+            return json.dumps(self.read(path))
+        payload = json.loads(data)
+        self.writes.append((path, payload))
+        if path == self.failure:
+            raise subprocess.CalledProcessError(1, "gh")
+        if path == "git/refs":
+            self.assertNotIn(payload["ref"], self.refs)
+            self.refs[payload["ref"]] = payload["sha"]
+            return "{}"
+        if path == "pulls":
+            self.pulls.append({"html_url": "test/pr"})
+            return json.dumps(self.pulls[0])
+        self.assertEqual(path, "contents/" + release.PROJECT)
+        self.assertIn("PUT", args)
+        self.assertEqual(payload["sha"], self.blob)
+        ref = "refs/heads/" + payload["branch"]
+        self.assertEqual(self.refs[ref], self.head)
+        self.files["version"] = base64.b64decode(payload["content"])
+        self.refs[ref] = "version"
+        if self.failure in ("develop", BRANCH):
+            self.refs["refs/heads/" + self.failure] = "changed"
+        parent = "other" if self.failure == "parent" else self.head
+        return json.dumps({"commit": {"sha": "version", "parents": [{"sha": parent}]}})
+
+    def read(self, path):
+        if path.startswith("git/ref/"):
+            return {"object": {"sha": self.refs["refs/" + path[len("git/ref/"):]]}}
+        if path.startswith("git/matching-refs/"):
+            prefix = "refs/" + path[len("git/matching-refs/"):]
+            return [{"ref": ref, "object": {"sha": sha}}
+                    for ref, sha in self.refs.items() if ref.startswith(prefix)]
+        if path.startswith("pulls?"):
+            return self.pulls
+        if path.startswith("contents/"):
+            content = self.files[path.split("?ref=")[1]]
+            return {"sha": self.blob, "content": base64.b64encode(content).decode()}
+        if path == "commits/version":
+            return {"parents": [{"sha": self.head}],
+                    "files": [{"filename": release.PROJECT, "status": "modified"}]}
+        if path.startswith("commits/"):
+            return {"commit": {"tree": {"sha": path.split("/")[1]}}}
+        self.fail(path)
+
+    def test_prepare_through_merge_and_tag(self):
+        release.prepare("patch", True)
+        self.assertEqual(self.writes, [])
+        release.prepare("patch", False)
+        self.assertEqual(self.files["version"], ORIGINAL.replace(b"1.3.7", b"1.3.8"))
+        path, pr = self.writes[-1]
+        self.assertEqual((path, pr["head"], pr["base"]), ("pulls", BRANCH, "develop"))
+        git("switch", "-qc", BRANCH, self.head)
+        PROJECT.write_bytes(self.files["version"])
+        commit(pr["title"])
+        git("switch", "-q", "develop")
+        git("merge", "-q", "--squash", BRANCH)
+        candidate = commit(pr["title"])
+        git("switch", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "batch", "develop")
+        merge = git("rev-parse", "HEAD")
+        self.assertEqual(git("show", "-s", "--format=%P", merge), f"{self.main} {candidate}")
+        git("diff", "--exit-code", merge, candidate)
+        self.assertEqual(release.verify(self.main, candidate, merge), "v1.3.8")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            release.verify(self.main, self.head, merge)
+        with self.assertRaisesRegex(ValueError, "merge commit"):
+            release.finish(candidate)
+        self.assertEqual(len(self.writes), 3)
+        self.failure = "git/refs"
+        with self.assertRaisesRegex(RuntimeError, merge):
+            release.finish(merge)
+        self.failure = None
+        self.refs[TAG + "0"] = "other"
+        release.finish(merge)
+        self.assertEqual(self.writes[-1], ("git/refs", {"ref": TAG, "sha": merge}))
+        release.finish(merge)
+        self.refs[TAG] = candidate
+        with self.assertRaisesRegex(ValueError, "different commit"):
+            release.finish(merge)
+        self.assertEqual(len(self.writes), 5)
+
+    def test_invalid_batches_never_write(self):
+        self.refs["refs/heads/develop"] = self.main
+        with self.assertRaisesRegex(ValueError, "No changes"):
+            release.prepare("patch", False)
+        self.refs["refs/heads/develop"] = self.head
+        for content in (b"<Project/>", ORIGINAL * 2, ORIGINAL.replace(b"1.3.7", b"1.3.8")):
+            self.files[self.head] = content
+            with self.assertRaises(ValueError):
+                release.prepare("patch", False)
+        self.assertEqual(self.writes, [])
+
+    def test_branch_creation_failure(self):
+        self.failure = "git/refs"
+        with self.assertRaisesRegex(RuntimeError, "branch creation.*minor --dry-run"):
+            release.prepare("minor", False)
+        self.assertEqual(self.writes, [("git/refs", {"ref": "refs/heads/release/v1.4.0", "sha": self.head})])
+        self.failure = None
+        release.prepare("major", False)
+        self.assertEqual(self.files["version"], ORIGINAL.replace(b"1.3.7", b"2.0.0"))
+
+    def test_branch_only(self):
+        self.failure = "contents/" + release.PROJECT
+        with self.assertRaisesRegex(RuntimeError, "Version update.*--dry-run"):
+            release.prepare("patch", False)
+        with self.assertRaisesRegex(ValueError, "Branch only"):
+            release.prepare("patch", False)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_pr_failure(self):
+        self.failure = "pulls"
+        with self.assertRaisesRegex(RuntimeError, "PR creation.*--dry-run"):
+            release.prepare("patch", False)
+        with self.assertRaisesRegex(ValueError, "Version updated"):
+            release.prepare("patch", True)
+        self.files["version"] += b"unrelated change"
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            release.prepare("patch", False)
+        self.assertEqual(len(self.writes), 3)
+
+    def test_open_pr(self):
+        release.prepare("patch", False)
+        with self.assertRaisesRegex(ValueError, "test/pr"):
+            release.prepare("patch", False)
+        self.assertEqual(len(self.writes), 3)
+
+    def test_changed_develop(self):
+        self.failure = "develop"
+        with self.assertRaisesRegex(ValueError, "Candidate changed"):
+            release.prepare("patch", False)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_intervening_commit(self):
+        self.failure = "parent"
+        with self.assertRaisesRegex(ValueError, "Candidate changed"):
+            release.prepare("patch", False)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_changed_release(self):
+        self.failure = BRANCH
+        with self.assertRaisesRegex(ValueError, "Candidate changed"):
+            release.prepare("patch", False)
+        self.assertEqual(len(self.writes), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -40,9 +40,11 @@ class PolicyTests(unittest.TestCase):
         blob = {"content": base64.b64encode(project), "sha": "file"}
         api.side_effect = [{"object": {"sha": s}} for s in ("base", "head")] + [
             {"commit": {"tree": {"sha": s}}} for s in ("A", "B")
-        ] + [blob, blob, {}, {"html_url": "test"}]
+        ] + [blob, blob, [], {}, {"object": {"sha": "version"}},
+                  {"object": {"sha": "head"}}, {"html_url": "test"}]
+        run.return_value = '{"commit":{"sha":"version","parents":[{"sha":"head"}]}}'
         release.prepare("patch", False)
-        self.assertEqual(api.call_args_list[6].args[1], {"ref": "refs/heads/release/v1.3.1", "sha": "head"})
+        self.assertEqual(api.call_args_list[7].args[1], {"ref": "refs/heads/release/v1.3.1", "sha": "head"})
         self.assertEqual(api.call_args.args[1]["base"], "develop")
         data = json.loads(run.call_args.kwargs["data"])
         self.assertEqual(base64.b64decode(data["content"]), project.replace(b"1.3.0", b"1.3.1"))
