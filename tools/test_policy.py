@@ -51,10 +51,17 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(needs_review("main", [], 1, True))
 
     def test_review_identity_and_head(self):
-        comment = {"user": {"id": 199175422}, "body":
+        comment = {"id": 1, "updated_at": "2026-12-13T00:00:00Z", "user": {"id": 199175422}, "body":
                    '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"abc",'
                    '"status":"completed","has_unresolved_findings":false}} -->'}
         self.assertTrue(complete([comment], "abc"))
+        newer = dict(comment, id=2, body=comment["body"].replace("false", "true"))
+        self.assertFalse(complete([comment, newer], "abc"))
+        self.assertFalse(complete([newer, comment], "abc"))
+        resolved = dict(comment, updated_at="2026-12-13T00:01:00Z")
+        self.assertTrue(complete([newer, resolved], "abc"))
+        running = dict(comment, id=3, body=comment["body"].replace("completed", "running"))
+        self.assertFalse(complete([comment, running], "abc"))
         self.assertFalse(complete([comment], "old"))
         self.assertFalse(complete([dict(comment, user={"id": 1})], "abc"))
 

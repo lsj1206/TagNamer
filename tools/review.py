@@ -17,15 +17,22 @@ def needs_review(target, files, tasks, force):
 
 def complete(comments, head):
     # Codex currently publishes a structured summary. Fail closed on format changes.
+    latest = None
     for comment in comments:
         if comment["user"]["id"] != 199175422:
             continue
         match = re.search(r"<!-- codex-review-state:v1 (.+?) -->", comment["body"])
         if match:
             review = json.loads(match[1])["code_review"]
-            if review["commit_sha"] == head and review["status"] == "completed":
-                return review["has_unresolved_findings"] is False
-    return False
+            if review.get("commit_sha") != head:
+                continue
+            stamp = (comment["updated_at"], comment["id"])
+            if latest is None or stamp > latest[0]:
+                latest = (stamp, review)
+    if latest is None:
+        return False
+    summary = latest[1]
+    return summary.get("status") == "completed" and summary.get("has_unresolved_findings") is False
 
 
 def main():
