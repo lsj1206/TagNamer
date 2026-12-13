@@ -21,7 +21,21 @@
 
 - Windows와 .NET 10 SDK에서 `dotnet build src/TagNamer.sln -c Release`와 `dotnet test tests/TagNamer.Tests -c Release`를 실행한다. 운영 절차는 `python -B tools/test_policy.py`로 검증한다.
 - 파일 작업은 임시 복사본으로 검증한다. 공개 자료에서 개인 경로와 파일명을 제거하고 실제 확인한 항목과 미확인을 구분한다.
-- 리뷰 검사는 Codex 봇의 현재 요약 형식과 head SHA를 대조한다. 새 커밋이 빠지면 PR에 `@codex review`를 요청한다. 지적을 해결하고 완료 기록 확인 후 필요하면 실패한 검사를 재실행한다. 봇 형식이 바뀌면 tools/review.py와 테스트를 함께 갱신한다.
+
+## Codex 리뷰 판정
+
+- `develop` 대상 PR은 모두 리뷰한다. `main` 대상은 일반 작업이 두 건 이상이거나 핵심 경로가 바뀌거나 `integration-review` 라벨이 있으면 통합 리뷰를 받는다. 라벨 없이 문서 한 건과 버전 전용 커밋만 반영할 때는 생략할 수 있다.
+- 첫 번째 부모와 비교해 커밋별로 일반 작업 수와 변경 경로를 확인한다. 제목이 `release: vX.Y.Z`이고 `src/TagNamer.csproj`의 `Version`만 해당 값으로 바꾼 커밋은 양쪽에서 제외한다. 제목 끝의 PR 번호는 허용한다.
+- 핵심 경로는 `.github/workflows/`, `tools/`, `src/Services/`, `src/Models/`, `src/ViewModels/`, `src/Views/`, `src/App.xaml.cs`, `src/TagNamer.csproj`다.
+- 현재 head SHA에 대한 Codex 봇의 최신 요약이 `completed`이고 `has_unresolved_findings`가 `false`인지 확인한다. 검사 실패 시 아래 조치 후 다시 실행한다.
+
+| 상태 | 조치 |
+| --- | --- |
+| `MISSING`, `STALE` | 요약이 없거나 다른 SHA만 있으면 PR에서 `@codex review`를 요청한다. |
+| `RUNNING` | 진행 중인 리뷰가 끝날 때까지 기다린다. |
+| `FINDINGS` | 지적을 해결하고 최신 커밋의 완료 요약을 확인한다. |
+| `MALFORMED` | 봇 요약 원문을 확인한다. 형식이 바뀌면 `tools/review.py`와 테스트를 함께 갱신한다. |
+| `API_ERROR` | GitHub API 접근 권한과 호출 한도를 확인하고 조회가 복구될 때까지 기다린다. |
 
 ## Code Review Rules
 
