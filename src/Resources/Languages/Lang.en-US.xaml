@@ -113,6 +113,10 @@ Hour: HH, Minute: MM, Second: SS</sys:String>
     <sys:String x:Key="Msg_ApplyingProgress">Applying name changes... ({0:0}%)</sys:String>
     <sys:String x:Key="Msg_LoadingFile">Loading file...</sys:String>
     <sys:String x:Key="Msg_LoadingFileProgress">Loading file... ({0:0}%)</sys:String>
+    <sys:String x:Key="Msg_UndoingChanges">Undoing changes...</sys:String>
+    <sys:String x:Key="Err_InUse">Close the file in other programs and try again.</sys:String>
+    <sys:String x:Key="Err_MoveFailed">Check whether the file is in use and you have folder permissions.</sys:String>
+    <sys:String x:Key="Err_RecoveryPath">Use Undo Rename to recover the item at {0}</sys:String>
     <sys:String x:Key="Msg_UndoProgress">Undo changes... ({0:0}%)</sys:String>
 
     <sys:String x:Key="Msg_RenameSuccess">Renamed {0} file.</sys:String>
