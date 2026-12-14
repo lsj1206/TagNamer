@@ -118,6 +118,12 @@
     <sys:String x:Key="Msg_PartialSuccess">{0}개 변경, {1}개 실패했습니다.</sys:String>
     <sys:String x:Key="Msg_RenameFailure">실패 : {0}개의 작업에 오류가 발생했습니다.</sys:String>
 
+    <sys:String x:Key="Err_EmptyName">‘{0}’의 새 이름을 입력하세요.</sys:String>
+    <sys:String x:Key="Err_NoParent">‘{0}’은 상위 폴더가 없어 이름을 변경할 수 없습니다.</sys:String>
+    <sys:String x:Key="Err_InvalidName">‘{0}’의 새 이름에 금지 문자, 끝 공백·마침표가 있거나 255자를 넘습니다.</sys:String>
+    <sys:String x:Key="Err_ReservedName">‘{0}’의 새 이름은 Windows 예약어입니다.</sys:String>
+    <sys:String x:Key="Err_DuplicateTarget">‘{0}’의 새 이름이 같은 폴더의 다른 변경 대상과 중복됩니다.</sys:String>
+    <sys:String x:Key="Err_TargetExists">‘{0}’의 새 이름과 같은 파일이나 폴더가 이미 있습니다.</sys:String>
     <sys:String x:Key="Err_PathTooLong">실패 : 파일명 또는 경로가 너무 깁니다.</sys:String>
     <sys:String x:Key="Err_FileNotFound">실패 : 원본을 찾을 수 없습니다.</sys:String>
     <sys:String x:Key="Err_Unauthorized">실패 : 권한이 없습니다.</sys:String>
