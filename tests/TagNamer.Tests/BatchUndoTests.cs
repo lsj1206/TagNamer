@@ -134,13 +134,75 @@ public sealed class BatchUndoTests : IDisposable
         Assert.Empty(a.PreviousPath);
     }
 
+    [Fact]
+    public async Task RemovedRowsStayForgottenWhenReadded()
+    {
+        var a = Add("A", "X");
+        var b = Add("B", "Y");
+        await service.ApplyRenameAsync([a, b]);
+        Assert.Equal(1, service.PruneUndoHistory([b]));
+        Assert.Empty(a.PreviousPath);
+        Assert.Equal(0, service.PruneUndoHistory([]));
+        await service.UndoRenameAsync([a, b]);
+        Assert.Equal(2, files.Count);
+    }
+
+    [Fact]
+    public async Task StrandedPathTakesPriorityOverEarlierFailure()
+    {
+        var a = Add("A", "X");
+        var b = Add("beta.txt", "BETA");
+        var c = Add("C", "Z");
+        string original = b.Path;
+        files.Fail.UnionWith([1, 3, 4]);
+        await service.ApplyRenameAsync([a, b, c]);
+        Assert.Equal(3, service.LastOperation.Count);
+        Assert.Equal("Err_Unauthorized", service.LastOperation[0].FailureReason);
+        Assert.Equal(new RenameOutcome(original, Path.Combine(folder.FullName, "BETA.txt"),
+            b.Path, "Err_Unauthorized"), service.LastOperation[1]);
+        Assert.Null(service.LastOperation[2].FailureReason);
+        Assert.Contains(b.Path, messages.Last);
+        Assert.Equal(2, service.PruneUndoHistory([a, b, c]));
+        await service.UndoRenameAsync([a, b, c]);
+        Assert.Equal("beta.txt", Path.GetFileName(b.Path));
+        Assert.Equal("beta.txt", File.ReadAllText(b.Path));
+    }
+
+    [Fact]
+    public async Task ConcurrentUndoCannotReplayAnActiveMove()
+    {
+        var a = Add("A", "X");
+        await service.ApplyRenameAsync([a]);
+        Task? overlap = null;
+        files.BeforeNextMove = () => overlap = service.UndoRenameAsync([a]);
+        await service.UndoRenameAsync([a]);
+        Assert.NotNull(overlap);
+        await overlap;
+        Assert.Equal(2, files.Count);
+        Assert.Equal("A", File.ReadAllText(a.Path));
+    }
+
+    [Fact]
+    public async Task LockedFileReportsSharingViolation()
+    {
+        var a = Add("A", "X");
+        using var held = File.Open(a.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        await service.ApplyRenameAsync([a]);
+        Assert.Equal("Err_InUse", Assert.Single(service.LastOperation).FailureReason);
+        Assert.Contains("Err_InUse", messages.Last);
+    }
+
     private sealed class Moves : IFileService
     {
         private readonly FileService inner = new();
+        public Action? BeforeNextMove { get; set; }
         public HashSet<int> Fail { get; } = [];
         public int Count { get; private set; }
         public void RenameFile(string sourcePath, string destPath)
         {
+            var before = BeforeNextMove;
+            BeforeNextMove = null;
+            before?.Invoke();
             if (Fail.Contains(++Count)) throw new UnauthorizedAccessException();
             inner.RenameFile(sourcePath, destPath);
         }

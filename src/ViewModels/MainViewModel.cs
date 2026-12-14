@@ -358,7 +358,9 @@ public partial class MainViewModel : ObservableObject
             if (!result) return;
         }
 
+        if (IsBusy) return;
         FileList.RemoveItems(itemsToDelete);
+        _renameService.PruneUndoHistory(FileList.Items);
         var removedMsg = _languageService.GetString("Msg_RemoveFile");
         _snackbarService.Show(string.Format(removedMsg, count), Services.SnackbarType.Warning);
     }
@@ -372,7 +374,9 @@ public partial class MainViewModel : ObservableObject
             _languageService.GetString("Dlg_Title_ClearList"));
         if (result)
         {
+            if (IsBusy) return;
             FileList.Clear();
+            _renameService.PruneUndoHistory(FileList.Items);
             _snackbarService.Show(_languageService.GetString("Msg_ClearList"), Services.SnackbarType.Success);
         }
     }
@@ -398,7 +402,7 @@ public partial class MainViewModel : ObservableObject
     // 이름 변경 규칙을 실제 파일/폴더에 적용하는 로직입니다.
     private async Task ApplyChangesAsync()
     {
-        if (FileList.Items.Count == 0) return;
+        if (IsBusy || FileList.Items.Count == 0) return;
 
         // 변경된 내용이 있는지 확인 (OriginalName/Extension과 NewName/Extension 비교)
         // 전체 리스트를 확인하지만 변경된 것만 실제 작업
@@ -445,11 +449,10 @@ public partial class MainViewModel : ObservableObject
     // 변경된 이름을 이전 상태로 되돌리는 로직입니다.
     private async Task UndoChanges()
     {
-        if (FileList.Items.Count == 0) return;
+        if (IsBusy || FileList.Items.Count == 0) return;
 
-        // 되돌릴 수 있는 항목(PreviousPath가 있는 항목)이 있는지 확인
-        var undoTargets = FileList.Items.Where(i => !string.IsNullOrEmpty(i.PreviousPath)).ToList();
-        if (undoTargets.Count == 0)
+        var targetCount = _renameService.PruneUndoHistory(FileList.Items);
+        if (targetCount == 0)
         {
             _snackbarService.Show(_languageService.GetString("Msg_NoChangeHistory"), Services.SnackbarType.Info);
             return;
@@ -460,7 +463,6 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            var targetCount = undoTargets.Count;
             var progress = new Progress<int>(current =>
             {
                 double percent = (double)current / targetCount * 100;

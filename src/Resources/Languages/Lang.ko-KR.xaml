@@ -111,6 +111,10 @@
     <sys:String x:Key="Msg_ApplyingProgress">이름 변경 적용 중... ({0:0}%)</sys:String>
     <sys:String x:Key="Msg_LoadingFile">파일 불러오는 중...</sys:String>
     <sys:String x:Key="Msg_LoadingFileProgress">파일 불러오는 중... ({0:0}%)</sys:String>
+    <sys:String x:Key="Msg_UndoingChanges">변경 취소 중...</sys:String>
+    <sys:String x:Key="Err_InUse">다른 프로그램에서 사용 중입니다. 파일을 닫고 다시 시도하세요.</sys:String>
+    <sys:String x:Key="Err_MoveFailed">파일 사용 여부와 폴더 권한을 확인하세요.</sys:String>
+    <sys:String x:Key="Err_RecoveryPath">임시 경로에 남았습니다. 변경 취소로 복구를 시도하세요. {0}</sys:String>
     <sys:String x:Key="Msg_UndoProgress">변경 취소 중... ({0:0}%)</sys:String>
 
     <sys:String x:Key="Msg_RenameSuccess">{0}개의 이름을 변경합니다.</sys:String>
