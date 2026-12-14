@@ -182,21 +182,63 @@ public class RenameService : IRenameService
         }
     }
 
-    /// <summary>
-    /// 이름 변경 작업을 수행합니다.
-    /// </summary>
+    private sealed record RenameTarget(FileItem Item, string Source, string Stem, string Leaf, string Destination);
+    private static readonly char[] InvalidChars = Path.GetInvalidFileNameChars();
+    private static readonly Regex DeviceName = new(
+        @"\A(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|\z)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static (string Source, string Reason)? ValidateTargets(List<RenameTarget> targets)
+    {
+        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var vacated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var target in targets)
+        {
+            if (!Path.IsPathFullyQualified(target.Destination))
+                return (target.Source, "Err_NoParent");
+            var leaf = target.Leaf;
+            if (string.IsNullOrWhiteSpace(target.Stem))
+                return (target.Source, "Err_EmptyName");
+            if (leaf.Length > 255 || leaf[^1] is ' ' or '.' || leaf.IndexOfAny(InvalidChars) >= 0)
+                return (target.Source, "Err_InvalidName");
+            if (DeviceName.IsMatch(leaf))
+                return (target.Source, "Err_ReservedName");
+            if (!destinations.Add(target.Destination))
+                return (target.Source, "Err_DuplicateTarget");
+
+            if (!StringComparer.OrdinalIgnoreCase.Equals(target.Source, target.Destination))
+            {
+                if (!vacated.Contains(target.Destination) && Path.Exists(target.Destination))
+                    return (target.Source, "Err_TargetExists");
+                vacated.Add(target.Source);
+            }
+        }
+        return null;
+    }
+
     public async Task ApplyRenameAsync(IEnumerable<FileItem> items, IProgress<int>? progress = null)
     {
-        var targetItems = items.Where(i => i.IsChanged).ToList();
-        if (targetItems.Count == 0) return;
-
-        var (successCount, errors) = await ExecuteRenameAsync(targetItems, progress, (item) =>
+        var targets = items.Where(i => i.IsChanged).Select(item =>
         {
-            string newFullName = item.NewName + item.BaseExtension;
-            string newPath = Path.Combine(item.Directory, newFullName);
-            SafeRename(item.Path, newPath);
-            item.PreviousPath = item.Path;
-            item.Path = newPath;
+            string leaf = item.FinalName;
+            return new RenameTarget(item, item.Path, item.NewName, leaf, Path.Combine(item.Directory, leaf));
+        }).ToList();
+        if (targets.Count == 0) return;
+
+        var failure = await Task.Run(() => ValidateTargets(targets));
+        if (failure is { } error)
+        {
+            var name = Path.GetFileName(error.Source);
+            var message = string.Format(_languageService.GetString(error.Reason), name.Length == 0 ? error.Source : name);
+            _snackbarService.Show(message, SnackbarType.Error, 5000);
+            return;
+        }
+
+        var (successCount, errors) = await ExecuteRenameAsync(targets, progress, target =>
+        {
+            SafeRename(target.Source, target.Destination);
+            target.Item.PreviousPath = target.Source;
+            target.Item.Path = target.Destination;
         });
 
         // 결과 스낵바는 UI 스레드에서 안전하게 호출
@@ -238,10 +280,10 @@ public class RenameService : IRenameService
     /// <summary>
     /// 이름 변경 작업의 공통 로직을 수행합니다.
     /// </summary>
-    private async Task<(int successCount, List<Exception> errors)> ExecuteRenameAsync(
-        List<FileItem> targetItems,
+    private async Task<(int successCount, List<Exception> errors)> ExecuteRenameAsync<T>(
+        List<T> targetItems,
         IProgress<int>? progress,
-        Action<FileItem> renameAction)
+        Action<T> renameAction)
     {
         int totalCount = targetItems.Count;
         int successCount = 0;

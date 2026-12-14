@@ -120,6 +120,12 @@ Hour: HH, Minute: MM, Second: SS</sys:String>
     <sys:String x:Key="Msg_PartialSuccess">Success : {0} Fail : {1}.</sys:String>
     <sys:String x:Key="Msg_RenameFailure">Fail: {0} errors occurred.</sys:String>
 
+    <sys:String x:Key="Err_EmptyName">Enter a new name for “{0}”.</sys:String>
+    <sys:String x:Key="Err_NoParent">Cannot rename “{0}” because it has no parent folder.</sys:String>
+    <sys:String x:Key="Err_InvalidName">The new name for “{0}” contains invalid characters or is too long.</sys:String>
+    <sys:String x:Key="Err_ReservedName">The new name for “{0}” is reserved by Windows.</sys:String>
+    <sys:String x:Key="Err_DuplicateTarget">Another item in this folder has the same proposed name as “{0}”.</sys:String>
+    <sys:String x:Key="Err_TargetExists">A file or folder already exists with the new name for “{0}”.</sys:String>
     <sys:String x:Key="Err_PathTooLong">Fail: Name or Path is too long.</sys:String>
     <sys:String x:Key="Err_FileNotFound">Fail: Original not found.</sys:String>
     <sys:String x:Key="Err_Unauthorized">Fail: Access denied.</sys:String>
