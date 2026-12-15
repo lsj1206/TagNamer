@@ -223,20 +223,7 @@ public partial class MainViewModel : ObservableObject
             if (folders.Count > 0)
             {
                 folderOption = await _dialogService.ShowFolderAddOptionAsync(Path.GetFileName(folders[0]), folders.Count);
-                if (folderOption == FolderAddOption.Cancel)
-                {
-                    if (rawPaths.All(Directory.Exists)) return;
-                }
-            }
-
-            // 폴더 옵션에 따라 경로 재구성 (Folder 자체 추가 시 IFileProcessingService 기능을 확장하거나 여기서 필터링)
-            IEnumerable<string> pathsToProcess = rawPaths;
-            if (folderOption == FolderAddOption.Folder)
-            {
-                // IFileProcessingService는 기본적으로 폴더 내부를 뒤지므로,
-                // 폴더 자체를 추가하고 싶을 때는 별도 처리가 필요할 수 있음.
-                // 여기서는 기존 로직의 흐름을 유지하기 위해 폴더 자체 추가 시의 로직을 서비스가 처리할 수 있게 하거나
-                // IFileProcessingService 내부의 로직을 활용합니다.
+                if (folderOption == FolderAddOption.Cancel) return;
             }
 
             // 진행률 표시 시작
@@ -249,7 +236,7 @@ public partial class MainViewModel : ObservableObject
             });
 
             var result = await _fileProcessingService.ProcessPathsAsync(
-                paths,
+                rawPaths,
                 ShowExtension,
                 MaxItemCount,
                 FileList.Items.Count,
@@ -282,7 +269,11 @@ public partial class MainViewModel : ObservableObject
     private void AddFilesToList(List<FileItem> items)
     {
         int totalCount = items.Count;
-        if (totalCount == 0) return;
+        if (totalCount == 0)
+        {
+            _snackbarService.Show(_languageService.GetString("Msg_NoFilesToAdd"));
+            return;
+        }
 
         // 배치 처리 및 지연 제거 -> 한 번에 추가
         int successCount = FileList.AddRange(items);

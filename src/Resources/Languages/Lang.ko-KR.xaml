@@ -100,6 +100,7 @@
     <sys:String x:Key="Msg_AddFile">{0}개를 추가합니다.</sys:String>
     <sys:String x:Key="Msg_AddFilePartial">{0}개중 {1}개를 추가합니다.</sys:String>
     <sys:String x:Key="Msg_AlreadyExists">목록에 이미 존재합니다.</sys:String>
+    <sys:String x:Key="Msg_NoFilesToAdd">추가할 파일이 없습니다.</sys:String>
     <sys:String x:Key="Msg_FileAddError">파일 추가 오류: {0}</sys:String>
     <sys:String x:Key="Msg_MaxItemExceeded">파일 제한을 초과했습니다. {0:N0}개 제한, 기존: {1:N0}, 추가: {2:N0}</sys:String>
     <sys:String x:Key="Msg_ReorderIndex">번호를 재정렬합니다.</sys:String>
