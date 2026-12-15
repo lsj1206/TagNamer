@@ -8,7 +8,7 @@
 ![Framework](https://img.shields.io/badge/.NET-10.0-green?style=for-the-badge)
 ![Language](https://img.shields.io/badge/language-Korean-blue?style=for-the-badge)
 ![Language](https://img.shields.io/badge/language-English-blue?style=for-the-badge)
-![Project Version](https://img.shields.io/badge/version-v1.2.0-blue?style=for-the-badge)
+[![Project Version](https://img.shields.io/github/v/release/lsj1206/TagNamer?label=version&color=blue&style=for-the-badge)](https://github.com/lsj1206/TagNamer/releases/latest)
 
 ---
 
@@ -97,6 +97,17 @@ No installation is required — just download and run.
   - 기존의 파일/폴더 구분 아이콘에서 `Windows Shell API(SHGetFileInfo)`으로 파일의 실제 아이콘을 표시
 - 언어 선택 버튼 변경 (Changed language selection button)
 - 내부 구조 개선 (Improved internal structure)
+
+#### [v1.3.1](https://github.com/lsj1206/TagNamer/releases/tag/v1.3.1) (2026.12.15)
+
+- 이름에 점이 있는 폴더도 미리보기와 같은 이름으로 변경됩니다.
+  - Folder names containing dots now match the preview.
+- 정렬 순서를 바꿔도 마지막 변경 묶음을 역순으로 취소합니다. 일부 항목이 복원되지 않으면 원인을 해결한 뒤 해당 항목만 다시 취소할 수 있습니다.
+  - Undo restores the last batch in reverse order even after sorting. Resolve any errors and retry the remaining items.
+- 이름 변경이나 취소 후 같은 파일을 다시 넣어도 중복 등록되지 않습니다. 비워진 경로에 새로 만든 파일은 추가할 수 있습니다.
+  - Renamed or restored files no longer appear twice. New files at vacated paths are accepted.
+- 파일과 폴더를 함께 끌어놓고 취소하면 이번 입력 전체를 건너뜁니다. 빈 폴더에서는 안내가 자동으로 닫힙니다.
+  - Cancel skips the entire drop when files and folders are mixed. The empty-folder notice closes automatically.
 
 ---
 

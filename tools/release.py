@@ -9,6 +9,7 @@ REPO = "lsj1206/TagNamer"
 PROJECT = "src/TagNamer.csproj"
 # Only the rollout from the pre-automation main may retain v1.3.0.
 BOOTSTRAP = "7db131eaaa276ffde2b8b63085b246ce197c1cc7"
+DOCS_ROLLOUT_BASE = "03daeca09e8103cd420c4cac2db2c837f121e52b"
 VERSION = re.compile(r"<Version>((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))</Version>")
 
 
@@ -71,6 +72,18 @@ def recovery(branch, tip, head, updated, title):
     return f"Unexpected branch state at {tip}. Compare with develop {head} and review the batch again"
 
 
+def preserves_version(base, head):
+    entries = run("git", "diff", "--name-status", "--no-renames", "-z",
+                  "--ignore-submodules=none", base, head, "--")
+    changed = set(entries.split("\0")[1::2])
+    if changed and changed <= {"README.md", "AGENTS.md"}:
+        return True
+    # The first documentation update must also install this check and its tests.
+    return base == DOCS_ROLLOUT_BASE and changed == {
+        "README.md", "tools/release.py", "tools/test_release.py"
+    }
+
+
 def prepare(part, dry_run):
     main = api("git/ref/heads/main")["object"]["sha"]
     head = api("git/ref/heads/develop")["object"]["sha"]
@@ -80,6 +93,13 @@ def prepare(part, dry_run):
     text, blob = project(head)
     if version(text) != old:
         raise ValueError("A version change already exists on develop")
+    try:
+        unchanged = preserves_version(main, head)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError("Fetch origin main and develop before preparing a release") from error
+    if unchanged:
+        print(f"Keep v{old}. Open a develop to main PR without a version PR or new tag.")
+        return
     new = bump(old, part)
     branch = f"release/v{new}"
     print(f"develop {head}: {old} -> {new} ({branch})")
@@ -118,12 +138,14 @@ def verify(base, head, merged):
         raise ValueError("Merge result differs from the reviewed develop tree")
     old = "1.3.0" if base == BOOTSTRAP else version(run("git", "show", f"{base}:{PROJECT}"))
     new = version(run("git", "show", f"{head}:{PROJECT}"))
+    if new == old and preserves_version(base, head):
+        return None
     return f"v{new}" if check_version(base, old, new) else None
 
 
 def ensure_tag(tag, sha, create):
     if tag is None:
-        print("Initial setup: preserve existing v1.3.0 tag")
+        print("Version unchanged. Preserve existing tags.")
         return
     existing = ref_sha(f"tags/{tag}")
     if existing and existing != sha:
