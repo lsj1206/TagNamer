@@ -102,6 +102,7 @@ Hour: HH, Minute: MM, Second: SS</sys:String>
     <sys:String x:Key="Msg_AddFile">Add {0} file.</sys:String>
     <sys:String x:Key="Msg_AddFilePartial">Add {1} of {0} file.</sys:String>
     <sys:String x:Key="Msg_AlreadyExists">Already exists in the list.</sys:String>
+    <sys:String x:Key="Msg_NoFilesToAdd">No files to add.</sys:String>
     <sys:String x:Key="Msg_FileAddError">Error adding file: {0}</sys:String>
     <sys:String x:Key="Msg_MaxItemExceeded">File limit exceeded. Limit: {0:N0}, Current: {1:N0}, Add: {2:N0}</sys:String>
     <sys:String x:Key="Msg_ReorderIndex">Reordering Index.</sys:String>
