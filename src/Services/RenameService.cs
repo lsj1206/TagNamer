@@ -1,3 +1,4 @@
+using System.Threading;
 using System;
 using System.IO;
 using System.Linq;
@@ -17,12 +18,6 @@ public class RenameService : IRenameService
     private readonly ISnackbarService _snackbarService;
     private readonly IFileService _fileService;
     private readonly ILanguageService _languageService;
-
-    public enum BatchActionType
-    {
-        ApplyRename,
-        UndoRename,
-    }
 
     public RenameService(IFileService fileService, ISnackbarService snackbarService, ILanguageService languageService)
     {
@@ -182,150 +177,201 @@ public class RenameService : IRenameService
         }
     }
 
-    /// <summary>
-    /// 이름 변경 작업을 수행합니다.
-    /// </summary>
+    private sealed record RenameTarget(FileItem Item, string Source, string Stem, string Leaf, string Destination);
+    private static readonly char[] InvalidChars = Path.GetInvalidFileNameChars();
+    private static readonly Regex DeviceName = new(
+        @"\A(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|\z)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static (string Source, string Reason)? ValidateTargets(List<RenameTarget> targets)
+    {
+        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var vacated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var target in targets)
+        {
+            if (!Path.IsPathFullyQualified(target.Destination))
+                return (target.Source, "Err_NoParent");
+            var leaf = target.Leaf;
+            if (string.IsNullOrWhiteSpace(target.Stem))
+                return (target.Source, "Err_EmptyName");
+            if (leaf.Length > 255 || leaf[^1] is ' ' or '.' || leaf.IndexOfAny(InvalidChars) >= 0)
+                return (target.Source, "Err_InvalidName");
+            if (DeviceName.IsMatch(leaf))
+                return (target.Source, "Err_ReservedName");
+            if (!destinations.Add(target.Destination))
+                return (target.Source, "Err_DuplicateTarget");
+
+            if (!StringComparer.OrdinalIgnoreCase.Equals(target.Source, target.Destination))
+            {
+                if (!vacated.Contains(target.Destination) && Path.Exists(target.Destination))
+                    return (target.Source, "Err_TargetExists");
+                vacated.Add(target.Source);
+            }
+        }
+        return null;
+    }
+
+    private sealed record Move(FileItem Item, string Source, string Destination);
+    public IReadOnlyList<RenameOutcome> LastOperation { get; private set; } = [];
+    private List<Move> _pendingInApplyOrder = [];
+    private int _running;
+
+    public int PruneUndoHistory(IEnumerable<FileItem> items)
+    {
+        if (_pendingInApplyOrder.Count == 0) return 0;
+        var live = items.ToHashSet();
+        _pendingInApplyOrder.RemoveAll(move =>
+        {
+            if (live.Contains(move.Item) && move.Item.Path == move.Destination) return false;
+            move.Item.PreviousPath = string.Empty;
+            return true;
+        });
+        return _pendingInApplyOrder.Count;
+    }
+
     public async Task ApplyRenameAsync(IEnumerable<FileItem> items, IProgress<int>? progress = null)
     {
-        var targetItems = items.Where(i => i.IsChanged).ToList();
-        if (targetItems.Count == 0) return;
-
-        var (successCount, errors) = await ExecuteRenameAsync(targetItems, progress, (item) =>
+        if (Interlocked.Exchange(ref _running, 1) != 0) return;
+        try
         {
-            string newFullName = item.NewName + item.BaseExtension;
-            string newPath = Path.Combine(item.Directory, newFullName);
-            SafeRename(item.Path, newPath);
-            item.PreviousPath = item.Path;
-            item.Path = newPath;
-        });
-
-        // 결과 스낵바는 UI 스레드에서 안전하게 호출
-        var app = System.Windows.Application.Current;
-        if (app != null)
-        {
-            await app.Dispatcher.InvokeAsync(() =>
+            var targets = items.Where(i => i.IsChanged).Select(item =>
             {
-                ShowRenameSnackbar(BatchActionType.ApplyRename, successCount, errors);
-            });
+                string leaf = item.FinalName;
+                return new RenameTarget(item, item.Path, item.NewName, leaf, Path.Combine(item.Directory, leaf));
+            }).ToList();
+            if (targets.Count == 0) return;
+
+            var failure = await Task.Run(() => ValidateTargets(targets));
+            if (failure is { } error)
+            {
+                var target = targets.First(t => t.Source == error.Source);
+                LastOperation = [new RenameOutcome(error.Source, target.Destination, error.Source, error.Reason)];
+                var name = Path.GetFileName(error.Source);
+                var message = string.Format(_languageService.GetString(error.Reason), name.Length == 0 ? error.Source : name);
+                _snackbarService.Show(message, SnackbarType.Error, 5000);
+                return;
+            }
+
+            var moves = targets.Select(t => new Move(t.Item, t.Source, t.Destination)).ToList();
+            await ExecuteRenameAsync(moves, false, progress);
+        }
+        finally
+        {
+            Volatile.Write(ref _running, 0);
         }
     }
 
-    /// <summary>
-    /// 이름 되돌리기 작업을 수행합니다.
-    /// </summary>
     public async Task UndoRenameAsync(IEnumerable<FileItem> items, IProgress<int>? progress = null)
     {
-        var targetItems = items.Where(i => !string.IsNullOrEmpty(i.PreviousPath)).ToList();
-        if (targetItems.Count == 0) return;
-
-        var (successCount, errors) = await ExecuteRenameAsync(targetItems, progress, (item) =>
+        if (Interlocked.Exchange(ref _running, 1) != 0) return;
+        try
         {
-            SafeRename(item.Path, item.PreviousPath);
-            item.Path = item.PreviousPath;
-            item.PreviousPath = string.Empty;
-        });
-
-        var app = System.Windows.Application.Current;
-        if (app != null)
+            if (PruneUndoHistory(items) == 0) return;
+            var moves = _pendingInApplyOrder.AsEnumerable().Reverse()
+                .Select(m => new Move(m.Item, m.Destination, m.Source)).ToList();
+            await ExecuteRenameAsync(moves, true, progress);
+        }
+        finally
         {
-            await app.Dispatcher.InvokeAsync(() =>
-            {
-                ShowRenameSnackbar(BatchActionType.UndoRename, successCount, errors);
-            });
+            Volatile.Write(ref _running, 0);
         }
     }
 
-    /// <summary>
-    /// 이름 변경 작업의 공통 로직을 수행합니다.
-    /// </summary>
-    private async Task<(int successCount, List<Exception> errors)> ExecuteRenameAsync(
-        List<FileItem> targetItems,
-        IProgress<int>? progress,
-        Action<FileItem> renameAction)
+    private async Task ExecuteRenameAsync(List<Move> moves, bool undo, IProgress<int>? progress)
     {
-        int totalCount = targetItems.Count;
-        int successCount = 0;
-        var errors = new List<Exception>();
-
+        var outcomes = new RenameOutcome[moves.Count];
         await Task.Run(() =>
         {
-            for (int i = 0; i < totalCount; i++)
+            for (int i = 0; i < moves.Count; i++)
             {
-                var item = targetItems[i];
-                try
-                {
-                    renameAction(item);
-                    successCount++;
-                }
-                catch (Exception ex)
-                {
-                    errors.Add(ex);
-                }
-
-                // 10개 단위로 진행률 보고 (UI 부하 감소)
-                if (progress != null && (i % 10 == 0 || i == totalCount - 1))
-                {
-                    progress.Report(i + 1);
-                }
+                var move = moves[i];
+                outcomes[i] = TryMove(move.Source, move.Destination);
+                if (i % 10 == 0 || i == moves.Count - 1) progress?.Report(i + 1);
             }
         });
 
-        return (successCount, errors);
+        LastOperation = Array.AsReadOnly(outcomes);
+        var pending = new List<Move>();
+        for (int i = 0; i < moves.Count; i++)
+        {
+            var move = moves[i];
+            move.Item.Path = outcomes[i].ActualPath;
+            string original = undo ? move.Destination : move.Source;
+            if (outcomes[i].ActualPath != original) pending.Add(new Move(move.Item, original, outcomes[i].ActualPath));
+        }
+        if (undo || pending.Count > 0)
+        {
+            if (undo) pending.Reverse();
+            foreach (var old in _pendingInApplyOrder) old.Item.PreviousPath = string.Empty;
+            foreach (var move in pending) move.Item.PreviousPath = move.Source;
+            _pendingInApplyOrder = pending;
+        }
+        ShowRenameSnackbar(undo);
     }
 
-    /// <summary>
-    /// 이름 변경 작업 결과를 분석하여 단 한 번의 스낵바 알림을 표시합니다.
-    /// </summary>
-    private void ShowRenameSnackbar(BatchActionType actionType, int successCount, IReadOnlyList<Exception> errors)
+    private RenameOutcome TryMove(string source, string destination)
     {
-        // 아무 일도 안 일어난 경우
-        if (successCount == 0 && errors.Count == 0)
-            return;
-        // 전부 성공
-        if (errors.Count == 0)
+        string? temp = null;
+        try
         {
-            _snackbarService.Show(GetSuccessMessage(actionType, successCount), SnackbarType.Success);
-            return;
+            if (StringComparer.OrdinalIgnoreCase.Equals(source, destination))
+            {
+                string path = Path.Combine(Path.GetDirectoryName(source)!, Path.GetRandomFileName());
+                _fileService.RenameFile(source, path);
+                temp = path;
+            }
+            _fileService.RenameFile(temp ?? source, destination);
+            return new RenameOutcome(source, destination, destination, null);
         }
-        // 일부 성공
-        if (successCount > 0)
+        catch (Exception ex)
         {
-            var partialMsg = _languageService.GetString("Msg_PartialSuccess");
-            _snackbarService.Show(string.Format(partialMsg, successCount, errors.Count), SnackbarType.Warning);
-            return;
+            if (temp != null)
+            {
+                try
+                {
+                    _fileService.RenameFile(temp, source);
+                }
+                catch (Exception rollback)
+                {
+                    return new RenameOutcome(source, destination, temp, FailureReason(rollback, source));
+                }
+            }
+            return new RenameOutcome(source, destination, source, FailureReason(ex, destination));
         }
-        // 전부 실패
-        _snackbarService.Show(GetFailureMessage(errors), SnackbarType.Error);
     }
 
-    private string GetSuccessMessage(BatchActionType actionType, int successCount)
+    private static string FailureReason(Exception error, string destination) => error switch
     {
-        return actionType switch
-        {
-            BatchActionType.ApplyRename => string.Format(_languageService.GetString("Msg_RenameSuccess"), successCount),
-            BatchActionType.UndoRename => string.Format(_languageService.GetString("Msg_UndoSuccess"), successCount),
-            _ => string.Format(_languageService.GetString("Msg_OperationComplete"), successCount)
-        };
-    }
+        PathTooLongException or { HResult: unchecked((int)0x800700CE) or unchecked((int)0x8007007B) } => "Err_PathTooLong",
+        FileNotFoundException or DirectoryNotFoundException => "Err_FileNotFound",
+        UnauthorizedAccessException => "Err_Unauthorized",
+        IOException { HResult: unchecked((int)0x80070020) or unchecked((int)0x80070021) } => "Err_InUse",
+        IOException when Path.Exists(destination) => "Err_TargetExists",
+        _ => "Err_MoveFailed"
+    };
 
-    private string GetFailureMessage(IReadOnlyList<Exception> errors)
+    private void ShowRenameSnackbar(bool undo)
     {
-        Exception firstError = errors[0];
-
-        // 파일명/경로가 너무 긴 경우 (HResult: 0x800700CE, 0x8007007B 등)
-        uint hr = (uint)firstError.HResult;
-        if (firstError is PathTooLongException || hr == 0x800700CE || hr == 0x8007007B)
+        var failures = LastOperation.Where(o => o.FailureReason != null).ToList();
+        int successCount = LastOperation.Count - failures.Count;
+        if (failures.Count == 0)
         {
-            return _languageService.GetString("Err_PathTooLong");
+            var format = _languageService.GetString(undo ? "Msg_UndoSuccess" : "Msg_RenameSuccess");
+            _snackbarService.Show(string.Format(format, successCount), SnackbarType.Success);
+            return;
         }
 
-        return firstError switch
-        {
-            FileNotFoundException => _languageService.GetString("Err_FileNotFound"),
-            UnauthorizedAccessException => _languageService.GetString("Err_Unauthorized"),
-            IOException => _languageService.GetString("Err_IO"),
-            _ => string.Format(_languageService.GetString("Msg_RenameFailure"), errors.Count)
-        };
+        var first = failures.Find(f => f.ActualPath != f.Source) ?? failures[0];
+        var summary = successCount > 0
+            ? string.Format(_languageService.GetString("Msg_PartialSuccess"), successCount, failures.Count)
+            : string.Format(_languageService.GetString("Msg_RenameFailure"), failures.Count);
+        var name = Path.GetFileName(first.Source);
+        var reason = string.Format(_languageService.GetString(first.FailureReason!), name);
+        if (first.FailureReason != "Err_TargetExists") reason = $"{name}  {reason}";
+        if (first.ActualPath != first.Source)
+            reason += Environment.NewLine + string.Format(_languageService.GetString("Err_RecoveryPath"), first.ActualPath);
+        _snackbarService.Show(summary + Environment.NewLine + reason,
+            successCount > 0 ? SnackbarType.Warning : SnackbarType.Error, first.ActualPath != first.Source ? 15000 : 6000);
     }
 
     private string FormatDateTime(DateTimeTagParams p, DateTime now, TagType type)
@@ -369,29 +415,5 @@ public class RenameService : IRenameService
             number = (number - 1) / 26;
         }
         return column;
-    }
-
-    /// <summary>
-    /// 파일명을 변경합니다. 윈도우의 대소문자 무시 특성을 고려하여 2단계 변경을 지원합니다.
-    /// </summary>
-    private void SafeRename(string sourcePath, string destPath)
-    {
-        if (string.IsNullOrEmpty(sourcePath) || string.IsNullOrEmpty(destPath)) return;
-        if (sourcePath == destPath) return;
-
-        // 대소문자만 다른 경우 (Case-only rename)
-        bool isCaseOnlyChange = string.Equals(sourcePath, destPath, StringComparison.OrdinalIgnoreCase) &&
-                                !string.Equals(sourcePath, destPath, StringComparison.Ordinal);
-
-        if (isCaseOnlyChange)
-        {
-            string tempPath = sourcePath + ".tmp_" + Environment.TickCount64.ToString("X");
-            _fileService.RenameFile(sourcePath, tempPath);
-            _fileService.RenameFile(tempPath, destPath);
-        }
-        else
-        {
-            _fileService.RenameFile(sourcePath, destPath);
-        }
     }
 }

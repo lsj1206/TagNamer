@@ -102,6 +102,7 @@ Hour: HH, Minute: MM, Second: SS</sys:String>
     <sys:String x:Key="Msg_AddFile">Add {0} file.</sys:String>
     <sys:String x:Key="Msg_AddFilePartial">Add {1} of {0} file.</sys:String>
     <sys:String x:Key="Msg_AlreadyExists">Already exists in the list.</sys:String>
+    <sys:String x:Key="Msg_NoFilesToAdd">No files to add.</sys:String>
     <sys:String x:Key="Msg_FileAddError">Error adding file: {0}</sys:String>
     <sys:String x:Key="Msg_MaxItemExceeded">File limit exceeded. Limit: {0:N0}, Current: {1:N0}, Add: {2:N0}</sys:String>
     <sys:String x:Key="Msg_ReorderIndex">Reordering Index.</sys:String>
@@ -113,6 +114,10 @@ Hour: HH, Minute: MM, Second: SS</sys:String>
     <sys:String x:Key="Msg_ApplyingProgress">Applying name changes... ({0:0}%)</sys:String>
     <sys:String x:Key="Msg_LoadingFile">Loading file...</sys:String>
     <sys:String x:Key="Msg_LoadingFileProgress">Loading file... ({0:0}%)</sys:String>
+    <sys:String x:Key="Msg_UndoingChanges">Undoing changes...</sys:String>
+    <sys:String x:Key="Err_InUse">Close the file in other programs and try again.</sys:String>
+    <sys:String x:Key="Err_MoveFailed">Check whether the file is in use and you have folder permissions.</sys:String>
+    <sys:String x:Key="Err_RecoveryPath">Use Undo Rename to recover the item at {0}</sys:String>
     <sys:String x:Key="Msg_UndoProgress">Undo changes... ({0:0}%)</sys:String>
 
     <sys:String x:Key="Msg_RenameSuccess">Renamed {0} file.</sys:String>
@@ -120,6 +125,12 @@ Hour: HH, Minute: MM, Second: SS</sys:String>
     <sys:String x:Key="Msg_PartialSuccess">Success : {0} Fail : {1}.</sys:String>
     <sys:String x:Key="Msg_RenameFailure">Fail: {0} errors occurred.</sys:String>
 
+    <sys:String x:Key="Err_EmptyName">Enter a new name for “{0}”.</sys:String>
+    <sys:String x:Key="Err_NoParent">Cannot rename “{0}” because it has no parent folder.</sys:String>
+    <sys:String x:Key="Err_InvalidName">The new name for “{0}” contains invalid characters or is too long.</sys:String>
+    <sys:String x:Key="Err_ReservedName">The new name for “{0}” is reserved by Windows.</sys:String>
+    <sys:String x:Key="Err_DuplicateTarget">Another item in this folder has the same proposed name as “{0}”.</sys:String>
+    <sys:String x:Key="Err_TargetExists">A file or folder already exists with the new name for “{0}”.</sys:String>
     <sys:String x:Key="Err_PathTooLong">Fail: Name or Path is too long.</sys:String>
     <sys:String x:Key="Err_FileNotFound">Fail: Original not found.</sys:String>
     <sys:String x:Key="Err_Unauthorized">Fail: Access denied.</sys:String>

@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace TagNamer.Models;
 
-public partial class FileItem : ObservableObject
+public partial class FileItem(bool isFolder = false) : ObservableObject
 {
     [ObservableProperty]
     private ImageSource? icon;
@@ -17,9 +17,10 @@ public partial class FileItem : ObservableObject
         get => _path;
         set
         {
-            if (SetProperty(ref _path, value))
+            bool initial = _path == null;
+            if (SetProperty(ref _path, IsFolder ? System.IO.Path.TrimEndingDirectorySeparator(value) : value))
             {
-                ParsePathInfo();
+                ParsePathInfo(initial);
             }
         }
     }
@@ -48,69 +49,37 @@ public partial class FileItem : ObservableObject
     public string DisplaySize { get; set; } = string.Empty;
 
     // 파일/폴더 구분
-    public bool IsFolder { get; set; }
+    public bool IsFolder { get; } = isFolder;
 
     // Undo를 위한 변경전 정보
     public string PreviousPath { get; set; } = string.Empty;
 
     // 변경 여부
-    public bool IsChanged =>
-        (!string.IsNullOrEmpty(NewName) && BaseName != NewName);
+    public bool IsChanged => BaseName != NewName;
+    public string FinalName => NewName + BaseExtension;
 
-    // NewName이 바뀔 때마다 표시용 이름 갱신
-    private bool _lastShowExtension = false;
+    private bool _lastShowExtension;
     partial void OnNewNameChanged(string value) => UpdateDisplay(_lastShowExtension);
 
-    private void ParsePathInfo()
+    private void ParsePathInfo(bool initial)
     {
-        if (IsFolder)
-        {
-            // 폴더일 경우: Directory는 상위 폴더 경로, BaseName은 폴더명
-            Directory = System.IO.Path.GetDirectoryName(_path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar)) ?? string.Empty;
-            BaseName = System.IO.Path.GetFileName(_path); // 폴더명
-            BaseExtension = string.Empty;
-        }
-        else
-        {
-            Directory = System.IO.Path.GetDirectoryName(_path) ?? string.Empty;
-            BaseName = System.IO.Path.GetFileNameWithoutExtension(_path);
-            BaseExtension = System.IO.Path.GetExtension(_path);
-        }
+        Directory = System.IO.Path.GetDirectoryName(_path) ?? string.Empty;
+        BaseName = IsFolder ? System.IO.Path.GetFileName(_path) : System.IO.Path.GetFileNameWithoutExtension(_path);
+        BaseExtension = IsFolder ? string.Empty : System.IO.Path.GetExtension(_path);
 
-        // 처음 파일 추가할 때만 OriginName과 NewName 초기화
-        if (string.IsNullOrEmpty(OriginName))
+        if (initial)
         {
-            OriginName = BaseName;  // [Origin] 태그가 항상 참조할 원본 파일명
-        }
-
-        if (string.IsNullOrEmpty(NewName))
-        {
+            OriginName = BaseName;
             NewName = BaseName;
         }
 
         UpdateDisplay(_lastShowExtension);
     }
 
-    // 확장자 표시 여부에 따라 표시 이름 변경
     public void UpdateDisplay(bool showExtension)
     {
         _lastShowExtension = showExtension;
-        if (IsFolder)
-        {
-            DisplayBaseName = BaseName;
-            DisplayNewName = NewName;
-            return;
-        }
-
-        if (showExtension)
-        {
-            DisplayBaseName = BaseName + BaseExtension;
-            DisplayNewName = NewName + BaseExtension;
-        }
-        else
-        {
-            DisplayBaseName = BaseName;
-            DisplayNewName = NewName;
-        }
+        DisplayBaseName = showExtension ? BaseName + BaseExtension : BaseName;
+        DisplayNewName = showExtension ? FinalName : NewName;
     }
 }

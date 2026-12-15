@@ -26,25 +26,23 @@ public class FileService : IFileService
             var fileInfo = new FileInfo(path);
             return new FileItem
             {
-                Path = path,
+                Path = fileInfo.FullName,
                 Size = fileInfo.Length,
                 DisplaySize = FormatFileSize(fileInfo.Length),
                 CreatedDate = fileInfo.CreationTime,
                 ModifiedDate = fileInfo.LastWriteTime,
-                IsFolder = false,
                 AddIndex = null
             };
         }
         else if (Directory.Exists(path))
         {
             var dirInfo = new DirectoryInfo(path);
-            return new FileItem
+            return new FileItem(isFolder: true)
             {
-                Path = path,
+                Path = dirInfo.FullName,
                 Size = 0, // 폴더 크기는 성능을 위해 사용하지 않음.
                 CreatedDate = dirInfo.CreationTime,
                 ModifiedDate = dirInfo.LastWriteTime,
-                IsFolder = true,
                 AddIndex = null
             };
         }

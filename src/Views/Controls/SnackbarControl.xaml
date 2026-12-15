@@ -80,6 +80,7 @@
                    Foreground="White"
                    FontSize="14"
                    FontWeight="SemiBold"
+                   TextWrapping="Wrap"
                    TextAlignment="Center"
                    VerticalAlignment="Center" />
     </Border>

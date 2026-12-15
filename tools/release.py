@@ -47,15 +47,35 @@ def check_version(base, previous, candidate):
     return True
 
 
+def ref_sha(name):
+    refs = api(f"git/matching-refs/{name}")
+    return next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/{name}"), None)
+
+
+def project(sha):
+    blob = api(f"contents/{PROJECT}?ref={sha}")
+    return base64.b64decode(blob["content"]).decode("utf-8"), blob["sha"]
+
+
+def recovery(branch, tip, head, updated, title):
+    pulls = api(f"pulls?state=open&base=develop&head={REPO.split('/')[0]}:{branch}")
+    if pulls:
+        return f"Inspect existing PR {pulls[0]['html_url']} and verify its diff against develop {head}"
+    if tip == head:
+        return f"Branch only. Update just Version in {PROJECT} on {branch} ({title}), then open a PR to develop"
+    commit = api(f"commits/{tip}")
+    if ([p["sha"] for p in commit["parents"]] == [head]
+            and [(f["filename"], f["status"]) for f in commit["files"]] == [(PROJECT, "modified")]
+            and project(tip)[0] == updated):
+        return f"Version updated. Review {tip}, then open PR '{title}' from {branch} to develop"
+    return f"Unexpected branch state at {tip}. Compare with develop {head} and review the batch again"
+
+
 def prepare(part, dry_run):
     main = api("git/ref/heads/main")["object"]["sha"]
     head = api("git/ref/heads/develop")["object"]["sha"]
     if api(f"commits/{main}")["commit"]["tree"]["sha"] == api(f"commits/{head}")["commit"]["tree"]["sha"]:
         raise ValueError("No changes to release")
-    def project(sha):
-        blob = api(f"contents/{PROJECT}?ref={sha}")
-        return base64.b64decode(blob["content"]).decode("utf-8"), blob["sha"]
-
     old = version(project(main)[0])
     text, blob = project(head)
     if version(text) != old:
@@ -63,18 +83,34 @@ def prepare(part, dry_run):
     new = bump(old, part)
     branch = f"release/v{new}"
     print(f"develop {head}: {old} -> {new} ({branch})")
+    title = f"release: v{new}"
+    updated = VERSION.sub(f"<Version>{new}</Version>", text)
+    tip = ref_sha(f"heads/{branch}")
+    if tip:
+        raise ValueError(f"{branch} exists. " + recovery(branch, tip, head, updated, title))
     if dry_run:
         return
 
-    # Creating a ref fails if this version branch already exists. Never overwrite it.
-    api("git/refs", {"ref": f"refs/heads/{branch}", "sha": head})
-    updated = VERSION.sub(f"<Version>{new}</Version>", text)
-    run("gh", "api", "-X", "PUT", f"repos/{REPO}/contents/{PROJECT}", "--input", "-",
-        data=json.dumps({"branch": branch, "sha": blob, "message": f"release: v{new}",
-                         "content": base64.b64encode(updated.encode()).decode()}).encode())
-    pr = api("pulls", {"head": branch, "base": "develop", "title": f"release: v{new}",
-                       "body": f"Batch {head} · {old} → {new}\nVersion only. Keep task issues open until main."})
-    print(pr["html_url"])
+    stage = "branch creation"
+    try:
+        api("git/refs", {"ref": f"refs/heads/{branch}", "sha": head})
+        stage = "Version update"
+        result = run("gh", "api", "-X", "PUT", f"repos/{REPO}/contents/{PROJECT}", "--input", "-",
+                     data=json.dumps({"branch": branch, "sha": blob, "message": title,
+                                      "content": base64.b64encode(updated.encode()).decode()}).encode())
+        stage = "candidate verification"
+        commit = json.loads(result)["commit"]
+        if ([p["sha"] for p in commit["parents"]] != [head]
+                or api(f"git/ref/heads/{branch}")["object"]["sha"] != commit["sha"]
+                or api("git/ref/heads/develop")["object"]["sha"] != head):
+            raise ValueError(f"Candidate changed. Compare {branch} with develop {head} and review again before opening a PR")
+        stage = "PR creation"
+        pr = api("pulls", {"head": branch, "base": "develop", "title": title,
+                           "body": f"Batch {head} · {old} → {new}\nVersion only. Keep task issues open until main."})
+        print(pr["html_url"])
+    except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError) as error:
+        raise RuntimeError(f"Stopped during {stage} on {branch}. Check remote state with "
+                           f"python tools/release.py prepare {part} --dry-run before continuing") from error
 
 
 def verify(base, head, merged):
@@ -89,12 +125,10 @@ def ensure_tag(tag, sha, create):
     if tag is None:
         print("Initial setup: preserve existing v1.3.0 tag")
         return
-    refs = api(f"git/matching-refs/tags/{tag}")
-    ref = next((r for r in refs if r["ref"] == f"refs/tags/{tag}"), None)
-    if ref:
-        if ref["object"]["sha"] != sha:
-            raise ValueError(f"{tag} already exists on a different commit")
-    elif create:
+    existing = ref_sha(f"tags/{tag}")
+    if existing and existing != sha:
+        raise ValueError(f"{tag} already exists on a different commit")
+    if not existing and create:
         api("git/refs", {"ref": f"refs/tags/{tag}", "sha": sha})
     print(tag, sha)
 
@@ -106,7 +140,10 @@ def finish(sha):
     base, head = parents
     tag = verify(base, head, sha)
     print(f"Identical trees: main {sha}, reviewed develop {head}")
-    ensure_tag(tag, sha, True)
+    try:
+        ensure_tag(tag, sha, True)
+    except (subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Tag request failed. Re-run the Release workflow for {sha} to check or create {tag}") from error
 
 
 if __name__ == "__main__":

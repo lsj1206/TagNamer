@@ -223,20 +223,7 @@ public partial class MainViewModel : ObservableObject
             if (folders.Count > 0)
             {
                 folderOption = await _dialogService.ShowFolderAddOptionAsync(Path.GetFileName(folders[0]), folders.Count);
-                if (folderOption == FolderAddOption.Cancel)
-                {
-                    if (rawPaths.All(Directory.Exists)) return;
-                }
-            }
-
-            // 폴더 옵션에 따라 경로 재구성 (Folder 자체 추가 시 IFileProcessingService 기능을 확장하거나 여기서 필터링)
-            IEnumerable<string> pathsToProcess = rawPaths;
-            if (folderOption == FolderAddOption.Folder)
-            {
-                // IFileProcessingService는 기본적으로 폴더 내부를 뒤지므로,
-                // 폴더 자체를 추가하고 싶을 때는 별도 처리가 필요할 수 있음.
-                // 여기서는 기존 로직의 흐름을 유지하기 위해 폴더 자체 추가 시의 로직을 서비스가 처리할 수 있게 하거나
-                // IFileProcessingService 내부의 로직을 활용합니다.
+                if (folderOption == FolderAddOption.Cancel) return;
             }
 
             // 진행률 표시 시작
@@ -249,7 +236,7 @@ public partial class MainViewModel : ObservableObject
             });
 
             var result = await _fileProcessingService.ProcessPathsAsync(
-                paths,
+                rawPaths,
                 ShowExtension,
                 MaxItemCount,
                 FileList.Items.Count,
@@ -282,7 +269,11 @@ public partial class MainViewModel : ObservableObject
     private void AddFilesToList(List<FileItem> items)
     {
         int totalCount = items.Count;
-        if (totalCount == 0) return;
+        if (totalCount == 0)
+        {
+            _snackbarService.Show(_languageService.GetString("Msg_NoFilesToAdd"));
+            return;
+        }
 
         // 배치 처리 및 지연 제거 -> 한 번에 추가
         int successCount = FileList.AddRange(items);
@@ -358,7 +349,9 @@ public partial class MainViewModel : ObservableObject
             if (!result) return;
         }
 
+        if (IsBusy) return;
         FileList.RemoveItems(itemsToDelete);
+        _renameService.PruneUndoHistory(FileList.Items);
         var removedMsg = _languageService.GetString("Msg_RemoveFile");
         _snackbarService.Show(string.Format(removedMsg, count), Services.SnackbarType.Warning);
     }
@@ -372,7 +365,9 @@ public partial class MainViewModel : ObservableObject
             _languageService.GetString("Dlg_Title_ClearList"));
         if (result)
         {
+            if (IsBusy) return;
             FileList.Clear();
+            _renameService.PruneUndoHistory(FileList.Items);
             _snackbarService.Show(_languageService.GetString("Msg_ClearList"), Services.SnackbarType.Success);
         }
     }
@@ -398,7 +393,7 @@ public partial class MainViewModel : ObservableObject
     // 이름 변경 규칙을 실제 파일/폴더에 적용하는 로직입니다.
     private async Task ApplyChangesAsync()
     {
-        if (FileList.Items.Count == 0) return;
+        if (IsBusy || FileList.Items.Count == 0) return;
 
         // 변경된 내용이 있는지 확인 (OriginalName/Extension과 NewName/Extension 비교)
         // 전체 리스트를 확인하지만 변경된 것만 실제 작업
@@ -445,11 +440,10 @@ public partial class MainViewModel : ObservableObject
     // 변경된 이름을 이전 상태로 되돌리는 로직입니다.
     private async Task UndoChanges()
     {
-        if (FileList.Items.Count == 0) return;
+        if (IsBusy || FileList.Items.Count == 0) return;
 
-        // 되돌릴 수 있는 항목(PreviousPath가 있는 항목)이 있는지 확인
-        var undoTargets = FileList.Items.Where(i => !string.IsNullOrEmpty(i.PreviousPath)).ToList();
-        if (undoTargets.Count == 0)
+        var targetCount = _renameService.PruneUndoHistory(FileList.Items);
+        if (targetCount == 0)
         {
             _snackbarService.Show(_languageService.GetString("Msg_NoChangeHistory"), Services.SnackbarType.Info);
             return;
@@ -460,7 +454,6 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            var targetCount = undoTargets.Count;
             var progress = new Progress<int>(current =>
             {
                 double percent = (double)current / targetCount * 100;
