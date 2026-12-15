@@ -151,6 +151,51 @@ class ReleaseTests(unittest.TestCase):
             release.finish(merge)
         self.assertEqual(len(self.writes), 5)
 
+    def test_docs_skip_version_and_tag(self):
+        for paths in (("README.md",), ("AGENTS.md",), ("README.md", "AGENTS.md")):
+            with self.subTest(paths=paths):
+                git("switch", "-q", "--detach", self.main)
+                for name in paths:
+                    Path(name).write_text("notes")
+                head = commit("docs")
+                self.refs["refs/heads/develop"] = head
+                self.files[head] = ORIGINAL
+                release.prepare("patch", True)
+                release.prepare("patch", False)
+                self.assertIsNone(release.verify(self.main, head, head))
+                git("switch", "-q", "--detach", self.main)
+                git("merge", "-q", "--no-ff", "-m", "docs", head)
+                release.finish(git("rev-parse", "HEAD"))
+                self.assertEqual(self.writes, [])
+
+    def test_same_version_rejects_empty_and_mixed_changes(self):
+        with self.assertRaisesRegex(ValueError, "increment"):
+            release.verify(self.main, self.main, self.main)
+        for extra in (" README.md", "src/README.md", "src/App.cs", "tools/release.py", ".github/workflows/windows.yml"):
+            with self.subTest(extra=extra):
+                git("switch", "-q", "--detach", self.main)
+                Path("README.md").write_text("notes")
+                Path(extra).parent.mkdir(parents=True, exist_ok=True)
+                Path(extra).write_text("other")
+                head = commit("mixed")
+                with self.assertRaisesRegex(ValueError, "increment"):
+                    release.verify(self.main, head, head)
+
+    def test_docs_rollout_only_for_exact_base_and_paths(self):
+        git("switch", "-q", "--detach", self.main)
+        Path("tools").mkdir(exist_ok=True)
+        for name in ("README.md", "tools/release.py", "tools/test_release.py"):
+            Path(name).write_text("rollout")
+        head = commit("rollout")
+        with self.assertRaisesRegex(ValueError, "increment"):
+            release.verify(self.main, head, head)
+        with patch.object(release, "DOCS_ROLLOUT_BASE", self.main):
+            self.assertIsNone(release.verify(self.main, head, head))
+            Path("src/App.cs").write_text("product")
+            mixed = commit("product")
+            with self.assertRaisesRegex(ValueError, "increment"):
+                release.verify(self.main, mixed, mixed)
+
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main
         with self.assertRaisesRegex(ValueError, "No changes"):
