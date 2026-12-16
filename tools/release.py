@@ -141,7 +141,7 @@ def indentation_only(path, metadata):
     for blob in (before, after):
         data = subprocess.check_output(["git", "cat-file", "blob", blob.decode()])
         # Ignore complete single-line verbatim literals when looking for multiline openers.
-        markers = re.sub(rb'(?<!\$)@"[^"\r\n]*"(?!")', b'', data)
+        markers = re.sub(rb'(?<!\$)@"[^"@\r\n]*"(?!")', b'', data)
         if any(marker in markers for marker in (b'@"', b'@$"', b'"""', b"\0")):
             return False
         lines.append([line.lstrip(b" \t") for line in data.split(b"\n")])
@@ -196,9 +196,13 @@ def check_task(base, head, title, body, main="origin/main"):
     changes = changed_files(base, head)
     if version_delta(title, changes):
         old = version(run("git", "show", f"{main}:{PROJECT}"))
+        proposed = version(run("git", "show", f"{head}:{PROJECT}"))
+        if proposed == old:
+            # Only a pure Version edit can cancel an unpublished release.
+            return
         if old != version(run("git", "show", f"{base}:{PROJECT}")):
             raise ValueError("A version change already exists on develop")
-        check_version(main, old, version(run("git", "show", f"{head}:{PROJECT}")))
+        check_version(main, old, proposed)
         if preserves_version(main, base):
             raise ValueError("Non-product batch must keep the existing version")
         return

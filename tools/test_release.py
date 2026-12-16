@@ -298,6 +298,36 @@ class ReleaseTests(unittest.TestCase):
         release.check_task(self.head, head, title, "Reverts: " + self.head)
         self.assertFalse(release.preserves_version(self.head, head))
 
+    def test_cancel_pending_release_only_to_main(self):
+        task = git("rev-parse", self.head + "^1")
+        git("switch", "-q", "--detach", task)
+        PROJECT.write_bytes(ORIGINAL.replace(b"1.3.7", b"1.3.8"))
+        commit("release: v1.3.8")
+        git("revert", "--no-commit", task)
+        base = commit(f"revert#8: undo\n\nReverts: {task}")
+        PROJECT.write_bytes(ORIGINAL)
+        reset = commit("release: v1.3.7")
+        release.check_task(base, reset, "release: v1.3.7", "", self.main)
+        with self.assertRaises(ValueError):
+            release.check_task(base, reset, "chore#9: reset", "", self.main)
+        with self.assertRaisesRegex(ValueError, "No changes"):
+            release.verify(self.main, reset, reset)
+        PROJECT.write_bytes(ORIGINAL.replace(b"1.3.7", b"1.3.6"))
+        wrong = commit("release: v1.3.6")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            release.check_task(base, wrong, "release: v1.3.6", "", self.main)
+
+    def test_comment_cannot_consume_multiline_opener(self):
+        git("switch", "-q", "--detach", self.main)
+        app = Path("src/App.cs")
+        source = 'string s = /* @" */ @"first\nvalue";'
+        app.write_text(source)
+        first = commit("feat#1: literal")
+        app.write_text(source.replace("value", "  value"))
+        end = commit("style#2: indent")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            release.preserves_version(first, end)
+
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main
         with self.assertRaisesRegex(ValueError, "No changes"):
