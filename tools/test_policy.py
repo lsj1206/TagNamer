@@ -31,6 +31,7 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.ensure_tag("v1.3.1", "other", True)
 
+    @patch("release.preserves_version", lambda *_: False)
     @patch("release.run")
     @patch("release.api")
     def test_prepare_uses_develop_and_only_edits_version(self, api, run):

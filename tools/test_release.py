@@ -51,8 +51,8 @@ class ReleaseTests(unittest.TestCase):
         cls.main = commit("base")
         git("switch", "-qc", "develop")
         for name in ("one", "two"):
-            Path(name).write_bytes(b"change")
-            cls.head = commit(name)
+            (Path("src") / name).write_bytes(b"change")
+            cls.head = commit("fix#1: " + name)
         cls.blob = git("rev-parse", f"HEAD:{release.PROJECT}")
 
     def setUp(self):
@@ -152,12 +152,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(self.writes), 5)
 
     def test_docs_skip_version_and_tag(self):
-        for paths in (("README.md",), ("AGENTS.md",), ("README.md", "AGENTS.md")):
+        for paths in (("README.md",), ("AGENTS.md",), ("README.md", "AGENTS.md"), ("GIT_CONVENTION.md",)):
             with self.subTest(paths=paths):
                 git("switch", "-q", "--detach", self.main)
                 for name in paths:
                     Path(name).write_text("notes")
-                head = commit("docs")
+                head = commit("docs#2: notes")
                 self.refs["refs/heads/develop"] = head
                 self.files[head] = ORIGINAL
                 release.prepare("patch", True)
@@ -169,7 +169,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(self.writes, [])
 
     def test_same_version_rejects_empty_and_mixed_changes(self):
-        with self.assertRaisesRegex(ValueError, "increment"):
+        with self.assertRaisesRegex(ValueError, "No changes"):
             release.verify(self.main, self.main, self.main)
         for extra in (" README.md", "src/README.md", "src/App.cs", "tools/release.py", ".github/workflows/windows.yml"):
             with self.subTest(extra=extra):
@@ -177,24 +177,66 @@ class ReleaseTests(unittest.TestCase):
                 Path("README.md").write_text("notes")
                 Path(extra).parent.mkdir(parents=True, exist_ok=True)
                 Path(extra).write_text("other")
-                head = commit("mixed")
-                with self.assertRaisesRegex(ValueError, "increment"):
+                head = commit("docs#2: mixed")
+                with self.assertRaisesRegex(ValueError, "mismatch"):
                     release.verify(self.main, head, head)
 
-    def test_docs_rollout_only_for_exact_base_and_paths(self):
+    def test_task_types_and_paths(self):
+        for kind in ("feat", "fix", "refactor", "perf", "build", "chore"):
+            self.assertTrue(release.task_bumps("x", f"{kind}#12: change", [("src/App.cs", b"")]))
+        for kind, path in (("test", "tests/Test.cs"), ("ci", "tools/release.py"),
+                           ("build", "tests/Test.csproj"), ("chore", ".gitignore"),
+                           ("docs", "docs/Guide.md")):
+            self.assertFalse(release.task_bumps("x", f"{kind}#1: keep", [(path, b"")]))
+        for title in ("ci#2: wrong", "docs#3: wrong", "test#4: wrong", "ui#1: old",
+                      "ux#1: old", "fix: missing", "fix#0: bad", "release: v1.3.1"):
+            with self.assertRaises(ValueError):
+                release.task_bumps("x", title, [("src/App.cs", b"")])
+
+    def test_mixed_batch_checks_every_task(self):
         git("switch", "-q", "--detach", self.main)
-        Path("tools").mkdir(exist_ok=True)
-        for name in ("README.md", "tools/release.py", "tools/test_release.py"):
-            Path(name).write_text("rollout")
-        head = commit("rollout")
+        Path("README.md").write_text("notes")
+        commit("docs#2: notes")
+        Path("src/App.cs").write_text("app")
+        product = commit("feat#3: app")
+        self.assertFalse(release.preserves_version(self.main, product))
         with self.assertRaisesRegex(ValueError, "increment"):
+            release.verify(self.main, product, product)
+        Path("src/App.cs").write_text("oops")
+        invalid = commit("docs#4: wrong")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            release.preserves_version(self.main, invalid)
+
+    def test_style_and_revert(self):
+        git("switch", "-q", "--detach", self.main)
+        app = Path("src/App.cs")
+        app.write_text('var s = "a b";')
+        product = commit("feat#1: app")
+        app.write_text('    var s = "a b";')
+        style = commit("style#2: indent")
+        self.assertTrue(release.preserves_version(product, style))
+        app.write_text('    var s = "ab";')
+        invalid = commit("style#3: literal")
+        with self.assertRaises(ValueError):
+            release.preserves_version(style, invalid)
+        for target, keep in ((style, True), (product, False)):
+            git("switch", "-q", "--detach", target)
+            git("revert", "--no-commit", target)
+            reverted = commit(f"revert#5: undo\n\nReverts: {target}")
+            self.assertEqual(release.preserves_version(target, reverted), keep)
+        app.write_text("not an inverse")
+        wrong = commit(f"revert#6: wrong\n\nReverts: {product}")
+        with self.assertRaisesRegex(ValueError, "inverse"):
+            release.preserves_version(reverted, wrong)
+
+    def test_docs_cannot_force_release(self):
+        git("switch", "-q", "--detach", self.main)
+        Path("GIT_CONVENTION.md").write_text("rules")
+        commit("docs#31: rules")
+        PROJECT.write_bytes(ORIGINAL.replace(b"1.3.7", b"1.3.8"))
+        head = commit("release: v1.3.8")
+        with self.assertRaisesRegex(ValueError, "keep"):
             release.verify(self.main, head, head)
-        with patch.object(release, "DOCS_ROLLOUT_BASE", self.main):
-            self.assertIsNone(release.verify(self.main, head, head))
-            Path("src/App.cs").write_text("product")
-            mixed = commit("product")
-            with self.assertRaisesRegex(ValueError, "increment"):
-                release.verify(self.main, mixed, mixed)
 
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main

@@ -9,7 +9,6 @@ REPO = "lsj1206/TagNamer"
 PROJECT = "src/TagNamer.csproj"
 # Only the rollout from the pre-automation main may retain v1.3.0.
 BOOTSTRAP = "7db131eaaa276ffde2b8b63085b246ce197c1cc7"
-DOCS_ROLLOUT_BASE = "03daeca09e8103cd420c4cac2db2c837f121e52b"
 VERSION = re.compile(r"<Version>((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))</Version>")
 
 
@@ -72,16 +71,111 @@ def recovery(branch, tip, head, updated, title):
     return f"Unexpected branch state at {tip}. Compare with develop {head} and review the batch again"
 
 
-def preserves_version(base, head):
-    entries = run("git", "diff", "--name-status", "--no-renames", "-z",
-                  "--ignore-submodules=none", base, head, "--")
-    changed = set(entries.split("\0")[1::2])
-    if changed and changed <= {"README.md", "AGENTS.md"}:
+def version_only(subject, metadata):
+    title = re.fullmatch(r"release: v([0-9]+\.[0-9]+\.[0-9]+)(?: \(#[0-9]+\))?", subject)
+    old_mode, new_mode, before, after, status = metadata.split()
+    if not title or status != b"M" or old_mode != b":100644" or new_mode != b"100644":
+        return False
+    try:
+        old, new = (subprocess.check_output(["git", "cat-file", "blob", blob.decode()]).decode()
+                    for blob in (before, after))
+        return (version(old) != version(new) == title[1]
+                and VERSION.sub(f"<Version>{title[1]}</Version>", old) == new)
+    except ValueError:
+        return False
+
+
+def raw_diff(before, after):
+    return subprocess.check_output(["git", "diff", "--raw", "-z", "--no-renames", "--no-abbrev",
+                                    "--ignore-submodules=none", before, after, "--"])
+
+
+def commit_changes(base, head):
+    tasks = []
+    log = subprocess.check_output(["git", "log", "--first-parent", "-z", "--format=%H%x00%s",
+                                   f"{base}..{head}"]).split(b"\0")
+    for sha, subject in zip(log[::2], log[1::2]):
+        commit = sha.decode()
+        diff = raw_diff(commit + "^1", commit).split(b"\0")
+        paths = [path.decode(errors="surrogateescape") for path in diff[1::2]]
+        title = subject.decode(errors="replace")
+        if paths == [PROJECT] and version_only(title, diff[0]):
+            continue
+        tasks.append((commit, title, list(zip(paths, diff[::2]))))
+    return tasks
+
+
+PRODUCT_TYPES = {"feat", "fix", "refactor", "perf"}
+TASK_TITLE = re.compile(r"([a-z]+)#[1-9][0-9]*: \S.*")
+
+
+def file_kind(path):
+    if path.startswith("src/") or any(part != part.strip() for part in path.split("/")):
+        return "product"
+    if path.startswith("tests/") or path.startswith("tools/test_"):
+        return "test"
+    if path.startswith(("tools/", ".github/workflows/", ".github/actions/")):
+        return "ci"
+    if path.endswith(".md") or path == "LICENSE":
+        return "docs"
+    if path.startswith(".github/ISSUE_TEMPLATE/") or path in {".gitignore", ".editorconfig"}:
+        return "maintenance"
+    # Unknown paths can affect packaging, e.g. Directory.Build.props.
+    return "product"
+
+
+def indentation_only(path, metadata):
+    old_mode, new_mode, before, after, status = metadata.split()
+    if (not path.endswith(".cs") or status != b"M"
+            or old_mode != b":100644" or new_mode != b"100644"):
+        return False
+    lines = []
+    for blob in (before, after):
+        data = subprocess.check_output(["git", "cat-file", "blob", blob.decode()])
+        # Indentation inside multiline strings can change the value.
+        if any(marker in data for marker in (b'@"', b'@$"', b'"""', b"\0")):
+            return False
+        lines.append([line.lstrip(b" \t") for line in data.split(b"\n")])
+    return lines[0] == lines[1]
+
+
+def task_bumps(commit, subject, changes):
+    match = TASK_TITLE.fullmatch(subject)
+    if not match or not changes:
+        raise ValueError(f"{commit}: expected type#issue: summary and a nonempty change")
+    kind = match[1]
+    paths = {path for path, _ in changes}
+    groups = {file_kind(path) for path in paths}
+    if kind in PRODUCT_TYPES and "product" in groups:
         return True
-    # The first documentation update must also install this check and its tests.
-    return base == DOCS_ROLLOUT_BASE and changed == {
-        "README.md", "tools/release.py", "tools/test_release.py"
-    }
+    allowed = {"docs": {"docs"}, "test": {"test", "docs"}, "ci": {"ci", "test", "docs"}}
+    if kind in allowed and kind in groups and groups <= allowed[kind]:
+        return False
+    if kind in {"build", "chore"}:
+        return "product" in groups
+    if kind == "style" and all(indentation_only(p, m) for p, m in changes):
+        return False
+    if kind == "revert":
+        body = run("git", "show", "-s", "--format=%b", commit)
+        targets = re.findall(r"^Reverts: ([0-9a-f]{40})$", body, re.MULTILINE)
+        if len(targets) != 1:
+            raise ValueError(f"{commit}: add Reverts: <full SHA> to the commit body")
+        target = targets[0]
+        if run("git", "merge-base", target, commit + "^1") != target:
+            raise ValueError(f"{commit}: revert target is not an ancestor")
+        original = commit_changes(target + "^1", target)
+        if len(original) != 1 or raw_diff(commit, commit + "^1") != raw_diff(target + "^1", target):
+            raise ValueError(f"{commit}: expected an exact inverse of one task")
+        return task_bumps(*original[0])
+    raise ValueError(f"{commit}: unsupported type or path mismatch for {kind}: {sorted(paths)}")
+
+
+def preserves_version(base, head):
+    tasks = commit_changes(base, head)
+    if not tasks or not raw_diff(base, head):
+        raise ValueError("No changes to release")
+    decisions = [task_bumps(*task) for task in tasks]
+    return not any(decisions)
 
 
 def prepare(part, dry_run):
@@ -138,7 +232,9 @@ def verify(base, head, merged):
         raise ValueError("Merge result differs from the reviewed develop tree")
     old = "1.3.0" if base == BOOTSTRAP else version(run("git", "show", f"{base}:{PROJECT}"))
     new = version(run("git", "show", f"{head}:{PROJECT}"))
-    if new == old and preserves_version(base, head):
+    if base != BOOTSTRAP and preserves_version(base, head):
+        if new != old:
+            raise ValueError("Non-product batch must keep the existing version")
         return None
     return f"v{new}" if check_version(base, old, new) else None
 

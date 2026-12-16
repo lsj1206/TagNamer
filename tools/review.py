@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 
-from release import PROJECT, VERSION, run, version
+from release import PROJECT, commit_changes, run
 
 
 def needs_review(target, files, tasks, force):
@@ -17,35 +17,9 @@ def needs_review(target, files, tasks, force):
     return any(path == PROJECT or path.startswith(critical) for path in files)
 
 
-def version_only(subject, metadata):
-    title = re.fullmatch(r"release: v([0-9]+\.[0-9]+\.[0-9]+)(?: \(#[0-9]+\))?", subject)
-    old_mode, new_mode, before, after, status = metadata.split()
-    if not title or status != b"M" or old_mode != b":100644" or new_mode != b"100644":
-        return False
-    try:
-        old, new = (subprocess.check_output(["git", "cat-file", "blob", blob.decode()]).decode()
-                    for blob in (before, after))
-        return (version(old) != version(new) == title[1]
-                and VERSION.sub(f"<Version>{title[1]}</Version>", old) == new)
-    except ValueError:
-        return False
-
-
 def integration_changes(base, head):
-    files = set()
-    tasks = 0
-    log = subprocess.check_output(["git", "log", "--first-parent", "-z", "--format=%H%x00%s",
-                                   f"{base}..{head}"]).split(b"\0")
-    for sha, subject in zip(log[::2], log[1::2]):
-        commit = sha.decode()
-        diff = subprocess.check_output(["git", "diff", "--raw", "-z", "--no-renames", "--no-abbrev",
-                                        commit + "^1", commit, "--"]).split(b"\0")
-        paths = [path.decode(errors="surrogateescape") for path in diff[1::2]]
-        if paths == [PROJECT] and version_only(subject.decode(errors="replace"), diff[0]):
-            continue
-        files.update(paths)
-        tasks += 1
-    return files, tasks
+    tasks = commit_changes(base, head)
+    return {path for _, _, changes in tasks for path, _ in changes}, len(tasks)
 
 
 class Review(Enum):
