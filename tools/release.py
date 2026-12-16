@@ -198,6 +198,9 @@ def task_bumps(commit, subject, changes, body=None):
         original = commit_changes(target + "^1", target)
         if len(original) != 1 or not reverses(commit, target, inverse):
             raise ValueError(f"{commit}: expected an exact inverse of one task")
+        original_paths = {path for path, _ in original[0][2]}
+        if "product" in groups and paths != original_paths:
+            return True
         if not TASK_TITLE.fullmatch(original[0][1]):
             return any(file_kind(p) == "product" for p, _ in original[0][2])
         return task_bumps(*original[0])

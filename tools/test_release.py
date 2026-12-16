@@ -360,6 +360,20 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Git 2.40"):
                 release.reverses(head, target, b"inverse")
 
+    def test_revert_after_move_into_product_bumps_version(self):
+        git("switch", "-q", "--detach", self.main)
+        Path("tests").mkdir(exist_ok=True)
+        source = Path("tests/Formatter.cs")
+        source.write_text("before")
+        commit("test#1: create")
+        source.write_text("after")
+        target = commit("test#2: update")
+        source.rename("src/Formatter.cs")
+        base = commit("refactor#3: move")
+        git("revert", "--no-commit", target)
+        head = commit(f"revert#4: undo\n\nReverts: {target}")
+        self.assertFalse(release.preserves_version(base, head))
+
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main
         with self.assertRaisesRegex(ValueError, "No changes"):
