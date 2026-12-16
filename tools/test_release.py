@@ -238,6 +238,43 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "keep"):
             release.verify(self.main, head, head)
 
+    def test_task_pr_and_version_only_net_change(self):
+        git("switch", "-q", "--detach", self.main)
+        Path("README.md").write_text("notes")
+        docs = commit("docs#1: notes")
+        release.check_task(self.main, docs, "docs#1: notes", "")
+        for title in ("docs: notes", "fix#1: notes", "release: v1.3.8"):
+            with self.assertRaises(ValueError):
+                release.check_task(self.main, docs, title, "")
+        PROJECT.write_bytes(ORIGINAL.replace(b"1.3.7", b"1.3.8"))
+        marker = commit("release: v1.3.8")
+        release.check_task(docs, marker, "release: v1.3.8", "")
+        with self.assertRaises(ValueError):
+            release.check_task(docs, marker, "build#1: version", "")
+        git("revert", "--no-commit", docs)
+        reverted = commit(f"revert#2: undo\n\nReverts: {docs}")
+        with self.assertRaisesRegex(ValueError, "No changes"):
+            release.verify(self.main, reverted, reverted)
+
+    def test_legacy_revert_and_literal_indentation(self):
+        git("switch", "-q", "--detach", self.main)
+        app = Path("src/App.cs")
+        app.write_text('var pattern = @"abc";\nRun();')
+        old = commit("fix(app): old")
+        app.write_text('var pattern = @"abc";\n    Run();')
+        style = commit("style#2: indent")
+        self.assertTrue(release.preserves_version(old, style))
+        git("switch", "-q", "--detach", old)
+        git("revert", "--no-commit", old)
+        reverted = commit(f"revert#3: undo\n\nReverts: {old}")
+        self.assertFalse(release.preserves_version(old, reverted))
+        app.write_text('var pattern = @"abc\nvalue";')
+        start = commit("fix#4: multiline")
+        app.write_text('var pattern = @"abc\n  value";')
+        end = commit("style#5: indent")
+        with self.assertRaises(ValueError):
+            release.preserves_version(start, end)
+
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main
         with self.assertRaisesRegex(ValueError, "No changes"):

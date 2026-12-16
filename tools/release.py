@@ -90,18 +90,26 @@ def raw_diff(before, after):
                                     "--ignore-submodules=none", before, after, "--"])
 
 
+def changed_files(before, after):
+    diff = raw_diff(before, after).split(b"\0")
+    return [(path.decode(errors="surrogateescape"), meta)
+            for meta, path in zip(diff[::2], diff[1::2])]
+
+
+def version_delta(title, changes):
+    return len(changes) == 1 and changes[0][0] == PROJECT and version_only(title, changes[0][1])
+
+
 def commit_changes(base, head):
     tasks = []
     log = subprocess.check_output(["git", "log", "--first-parent", "-z", "--format=%H%x00%s",
                                    f"{base}..{head}"]).split(b"\0")
     for sha, subject in zip(log[::2], log[1::2]):
         commit = sha.decode()
-        diff = raw_diff(commit + "^1", commit).split(b"\0")
-        paths = [path.decode(errors="surrogateescape") for path in diff[1::2]]
+        changes = changed_files(commit + "^1", commit)
         title = subject.decode(errors="replace")
-        if paths == [PROJECT] and version_only(title, diff[0]):
-            continue
-        tasks.append((commit, title, list(zip(paths, diff[::2]))))
+        if not version_delta(title, changes):
+            tasks.append((commit, title, changes))
     return tasks
 
 
@@ -132,14 +140,15 @@ def indentation_only(path, metadata):
     lines = []
     for blob in (before, after):
         data = subprocess.check_output(["git", "cat-file", "blob", blob.decode()])
-        # Indentation inside multiline strings can change the value.
-        if any(marker in data for marker in (b'@"', b'@$"', b'"""', b"\0")):
+        # Ignore complete single-line verbatim literals when looking for multiline openers.
+        markers = re.sub(rb'(?<!\$)@"[^"\r\n]*"(?!")', b'', data)
+        if any(marker in markers for marker in (b'@"', b'@$"', b'"""', b"\0")):
             return False
         lines.append([line.lstrip(b" \t") for line in data.split(b"\n")])
     return lines[0] == lines[1]
 
 
-def task_bumps(commit, subject, changes):
+def task_bumps(commit, subject, changes, body=None):
     match = TASK_TITLE.fullmatch(subject)
     if not match or not changes:
         raise ValueError(f"{commit}: expected type#issue: summary and a nonempty change")
@@ -156,8 +165,9 @@ def task_bumps(commit, subject, changes):
     if kind == "style" and all(indentation_only(p, m) for p, m in changes):
         return False
     if kind == "revert":
-        body = run("git", "show", "-s", "--format=%b", commit)
-        targets = re.findall(r"^Reverts: ([0-9a-f]{40})$", body, re.MULTILINE)
+        if body is None:
+            body = run("git", "show", "-s", "--format=%b", commit)
+        targets = re.findall(r"^Reverts: ([0-9a-f]{40})$", body.replace("\r", ""), re.MULTILINE)
         if len(targets) != 1:
             raise ValueError(f"{commit}: add Reverts: <full SHA> to the commit body")
         target = targets[0]
@@ -166,13 +176,30 @@ def task_bumps(commit, subject, changes):
         original = commit_changes(target + "^1", target)
         if len(original) != 1 or raw_diff(commit, commit + "^1") != raw_diff(target + "^1", target):
             raise ValueError(f"{commit}: expected an exact inverse of one task")
+        if not TASK_TITLE.fullmatch(original[0][1]):
+            return "product" in groups
         return task_bumps(*original[0])
     raise ValueError(f"{commit}: unsupported type or path mismatch for {kind}: {sorted(paths)}")
 
 
+def check_task(base, head, title, body):
+    changes = changed_files(base, head)
+    if version_delta(title, changes):
+        return
+    if any(path == PROJECT for path, _ in changes):
+        if version(run("git", "show", f"{base}:{PROJECT}")) != version(run("git", "show", f"{head}:{PROJECT}")):
+            raise ValueError("Use the separate version PR for Version changes")
+    task_bumps(head, title, changes, body)
+
+
 def preserves_version(base, head):
     tasks = commit_changes(base, head)
-    if not tasks or not raw_diff(base, head):
+    net = changed_files(base, head)
+    if len(net) == 1 and net[0][0] == PROJECT:
+        new = version(run("git", "show", f"{head}:{PROJECT}"))
+        if version_delta(f"release: v{new}", net):
+            raise ValueError("No changes to release beyond Version")
+    if not tasks or not net:
         raise ValueError("No changes to release")
     decisions = [task_bumps(*task) for task in tasks]
     return not any(decisions)
@@ -270,6 +297,8 @@ if __name__ == "__main__":
     prep = tasks.add_parser("prepare")
     prep.add_argument("part", choices=["patch", "minor", "major"], nargs="?", default="patch")
     prep.add_argument("--dry-run", action="store_true")
+    task = tasks.add_parser("task")
+    task.add_argument("event")
     check = tasks.add_parser("check")
     check.add_argument("base")
     check.add_argument("head")
@@ -278,6 +307,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.task == "prepare":
         prepare(args.part, args.dry_run)
+    elif args.task == "task":
+        with open(args.event, encoding="utf-8") as event:
+            pr = json.load(event)["pull_request"]
+        check_task(pr["base"]["sha"], "HEAD", pr["title"], pr["body"] or "")
     elif args.task == "check":
         ensure_tag(verify(args.base, args.head, "HEAD"), args.head, False)
     else:
