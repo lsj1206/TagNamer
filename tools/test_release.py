@@ -248,7 +248,8 @@ class ReleaseTests(unittest.TestCase):
                 release.check_task(self.main, docs, title, "")
         PROJECT.write_bytes(ORIGINAL.replace(b"1.3.7", b"1.3.8"))
         marker = commit("release: v1.3.8")
-        release.check_task(docs, marker, "release: v1.3.8", "")
+        with self.assertRaisesRegex(ValueError, "keep"):
+            release.check_task(docs, marker, "release: v1.3.8", "", self.main)
         with self.assertRaises(ValueError):
             release.check_task(docs, marker, "build#1: version", "")
         git("revert", "--no-commit", docs)
@@ -274,6 +275,28 @@ class ReleaseTests(unittest.TestCase):
         end = commit("style#5: indent")
         with self.assertRaises(ValueError):
             release.preserves_version(start, end)
+
+    def test_task_version_uses_main_and_rejects_jumps(self):
+        for number in ("1.3.8", "1.3.9", "1.3.6"):
+            git("switch", "-q", "--detach", self.head)
+            PROJECT.write_bytes(ORIGINAL.replace(b"1.3.7", number.encode()))
+            title = "release: v" + number
+            head = commit(title)
+            if number == "1.3.8":
+                release.check_task(self.head, head, title, "", self.main)
+            else:
+                with self.assertRaisesRegex(ValueError, "increment"):
+                    release.check_task(self.head, head, title, "", self.main)
+
+    def test_squashed_revert_without_body(self):
+        git("switch", "-q", "--detach", self.head)
+        git("revert", "--no-commit", self.head)
+        title = "revert#7: undo"
+        head = commit(title)
+        with self.assertRaisesRegex(ValueError, "Reverts"):
+            release.check_task(self.head, head, title, "")
+        release.check_task(self.head, head, title, "Reverts: " + self.head)
+        self.assertFalse(release.preserves_version(self.head, head))
 
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main

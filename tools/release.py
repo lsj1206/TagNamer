@@ -165,16 +165,26 @@ def task_bumps(commit, subject, changes, body=None):
     if kind == "style" and all(indentation_only(p, m) for p, m in changes):
         return False
     if kind == "revert":
-        if body is None:
+        landed = body is None
+        if landed:
             body = run("git", "show", "-s", "--format=%b", commit)
         targets = re.findall(r"^Reverts: ([0-9a-f]{40})$", body.replace("\r", ""), re.MULTILINE)
+        inverse = raw_diff(commit, commit + "^1")
+        if not targets and landed:
+            # A squash may omit its PR description. Match the most recent exact inverse.
+            history = run("git", "rev-list", "--first-parent", "--min-parents=1",
+                          commit + "^1", "--", sorted(paths)[0])
+            for sha in history.splitlines():
+                if raw_diff(sha + "^1", sha) == inverse:
+                    targets.append(sha)
+                    break
         if len(targets) != 1:
             raise ValueError(f"{commit}: add Reverts: <full SHA> to the commit body")
         target = targets[0]
         if run("git", "merge-base", target, commit + "^1") != target:
             raise ValueError(f"{commit}: revert target is not an ancestor")
         original = commit_changes(target + "^1", target)
-        if len(original) != 1 or raw_diff(commit, commit + "^1") != raw_diff(target + "^1", target):
+        if len(original) != 1 or inverse != raw_diff(target + "^1", target):
             raise ValueError(f"{commit}: expected an exact inverse of one task")
         if not TASK_TITLE.fullmatch(original[0][1]):
             return "product" in groups
@@ -182,9 +192,15 @@ def task_bumps(commit, subject, changes, body=None):
     raise ValueError(f"{commit}: unsupported type or path mismatch for {kind}: {sorted(paths)}")
 
 
-def check_task(base, head, title, body):
+def check_task(base, head, title, body, main="origin/main"):
     changes = changed_files(base, head)
     if version_delta(title, changes):
+        old = version(run("git", "show", f"{main}:{PROJECT}"))
+        if old != version(run("git", "show", f"{base}:{PROJECT}")):
+            raise ValueError("A version change already exists on develop")
+        check_version(main, old, version(run("git", "show", f"{head}:{PROJECT}")))
+        if preserves_version(main, base):
+            raise ValueError("Non-product batch must keep the existing version")
         return
     if any(path == PROJECT for path, _ in changes):
         if version(run("git", "show", f"{base}:{PROJECT}")) != version(run("git", "show", f"{head}:{PROJECT}")):
