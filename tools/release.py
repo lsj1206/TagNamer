@@ -154,6 +154,8 @@ def reverses(commit, target, inverse):
     # Replay the inverse onto the current parent without changing the worktree.
     result = subprocess.run(["git", "merge-tree", "--write-tree", "--merge-base=" + target,
                              commit + "^1", target + "^1"], stdout=subprocess.PIPE, check=False)
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Cannot replay revert. Check Git 2.40+ support for merge-tree --merge-base and repository state.")
     return result.returncode == 0 and result.stdout.decode().strip() == run(
         "git", "rev-parse", commit + "^{tree}")
 
@@ -183,7 +185,7 @@ def task_bumps(commit, subject, changes, body=None):
         if not targets and landed:
             # A squash may omit its PR description. Match the most recent exact inverse.
             history = run("git", "rev-list", "--first-parent", "--min-parents=1",
-                          commit + "^1", "--", sorted(paths)[0])
+                          commit + "^1", "--")
             for sha in history.splitlines():
                 if reverses(commit, sha, inverse):
                     targets.append(sha)
@@ -197,7 +199,7 @@ def task_bumps(commit, subject, changes, body=None):
         if len(original) != 1 or not reverses(commit, target, inverse):
             raise ValueError(f"{commit}: expected an exact inverse of one task")
         if not TASK_TITLE.fullmatch(original[0][1]):
-            return "product" in groups
+            return any(file_kind(p) == "product" for p, _ in original[0][2])
         return task_bumps(*original[0])
     raise ValueError(f"{commit}: unsupported type or path mismatch for {kind}: {sorted(paths)}")
 

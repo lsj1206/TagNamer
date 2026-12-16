@@ -343,6 +343,23 @@ class ReleaseTests(unittest.TestCase):
         release.check_task(base, head, "revert#4: first", "Reverts: " + target)
         self.assertFalse(release.preserves_version(base, head))
 
+    def test_squash_revert_after_file_rename(self):
+        git("switch", "-q", "--detach", self.main)
+        old = Path("src/Old.cs")
+        old.write_text("before")
+        commit("feat#1: old")
+        old.write_text("after")
+        target = commit("fix#2: edit")
+        old.rename("src/New.cs")
+        base = commit("refactor#3: rename")
+        git("revert", "--no-commit", target)
+        head = commit("revert#4: restore")
+        self.assertFalse(release.preserves_version(base, head))
+        with patch("release.raw_diff", return_value=b"other"), patch("release.subprocess.run") as command:
+            command.return_value.returncode = 129
+            with self.assertRaisesRegex(RuntimeError, "Git 2.40"):
+                release.reverses(head, target, b"inverse")
+
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main
         with self.assertRaisesRegex(ValueError, "No changes"):
