@@ -328,6 +328,21 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             release.preserves_version(first, end)
 
+    def test_revert_preserves_later_edits_in_the_same_file(self):
+        git("switch", "-q", "--detach", self.main)
+        app = Path("src/App.cs")
+        app.write_text("before\n" + "line\n" * 15 + "last\n")
+        commit("feat#1: original")
+        app.write_text(app.read_text().replace("before", "after"))
+        target = commit("fix#2: first")
+        app.write_text(app.read_text().replace("last", "later"))
+        base = commit("fix#3: last")
+        git("revert", "--no-commit", target)
+        head = commit(f"revert#4: first\n\nReverts: {target}")
+        self.assertIn("later", app.read_text())
+        release.check_task(base, head, "revert#4: first", "Reverts: " + target)
+        self.assertFalse(release.preserves_version(base, head))
+
     def test_invalid_batches_never_write(self):
         self.refs["refs/heads/develop"] = self.main
         with self.assertRaisesRegex(ValueError, "No changes"):

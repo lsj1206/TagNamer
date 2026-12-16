@@ -102,7 +102,7 @@ def version_delta(title, changes):
 
 def commit_changes(base, head):
     tasks = []
-    log = subprocess.check_output(["git", "log", "--first-parent", "-z", "--format=%H%x00%s",
+    log = subprocess.check_output(["git", "log", "--no-show-signature", "--first-parent", "-z", "--format=%H%x00%s",
                                    f"{base}..{head}"]).split(b"\0")
     for sha, subject in zip(log[::2], log[1::2]):
         commit = sha.decode()
@@ -148,6 +148,16 @@ def indentation_only(path, metadata):
     return lines[0] == lines[1]
 
 
+def reverses(commit, target, inverse):
+    if raw_diff(target + "^1", target) == inverse:
+        return True
+    # Replay the inverse onto the current parent without changing the worktree.
+    result = subprocess.run(["git", "merge-tree", "--write-tree", "--merge-base=" + target,
+                             commit + "^1", target + "^1"], stdout=subprocess.PIPE, check=False)
+    return result.returncode == 0 and result.stdout.decode().strip() == run(
+        "git", "rev-parse", commit + "^{tree}")
+
+
 def task_bumps(commit, subject, changes, body=None):
     match = TASK_TITLE.fullmatch(subject)
     if not match or not changes:
@@ -167,7 +177,7 @@ def task_bumps(commit, subject, changes, body=None):
     if kind == "revert":
         landed = body is None
         if landed:
-            body = run("git", "show", "-s", "--format=%b", commit)
+            body = run("git", "show", "--no-show-signature", "-s", "--format=%b", commit)
         targets = re.findall(r"^Reverts: ([0-9a-f]{40})$", body.replace("\r", ""), re.MULTILINE)
         inverse = raw_diff(commit, commit + "^1")
         if not targets and landed:
@@ -175,7 +185,7 @@ def task_bumps(commit, subject, changes, body=None):
             history = run("git", "rev-list", "--first-parent", "--min-parents=1",
                           commit + "^1", "--", sorted(paths)[0])
             for sha in history.splitlines():
-                if raw_diff(sha + "^1", sha) == inverse:
+                if reverses(commit, sha, inverse):
                     targets.append(sha)
                     break
         if len(targets) != 1:
@@ -184,7 +194,7 @@ def task_bumps(commit, subject, changes, body=None):
         if run("git", "merge-base", target, commit + "^1") != target:
             raise ValueError(f"{commit}: revert target is not an ancestor")
         original = commit_changes(target + "^1", target)
-        if len(original) != 1 or inverse != raw_diff(target + "^1", target):
+        if len(original) != 1 or not reverses(commit, target, inverse):
             raise ValueError(f"{commit}: expected an exact inverse of one task")
         if not TASK_TITLE.fullmatch(original[0][1]):
             return "product" in groups
@@ -299,7 +309,7 @@ def ensure_tag(tag, sha, create):
 
 
 def finish(sha):
-    parents = run("git", "show", "-s", "--format=%P", sha).split()
+    parents = run("git", "show", "--no-show-signature", "-s", "--format=%P", sha).split()
     if len(parents) != 2:
         raise ValueError("Expected a merge commit")
     base, head = parents
