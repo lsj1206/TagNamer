@@ -31,6 +31,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Validate proposed squash title and changed files
+        if: github.base_ref == 'develop'
+        run: python3 tools/release.py task "$GITHUB_EVENT_PATH"
       - name: Check release version and merged files
         if: github.base_ref == 'main'
         env:
